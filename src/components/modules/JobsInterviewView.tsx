@@ -11,9 +11,12 @@ import {
   Search,
   Sparkles,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../../lib/api';
+import { formatFriendlyError } from '../../lib/callGemini';
+import { defaultRoleForBranch } from '../../lib/profileDefaults';
 import type { CareerProfileGraphSnapshot, JobApplication } from '../../types/career';
+import { AiBusyBanner } from '../AiBusyBanner';
 import { EmptyStateCard } from '../EmptyStateCard';
 
 interface JobsInterviewViewProps {
@@ -46,12 +49,11 @@ export function JobsInterviewView({
   onSaveApplication,
   onRecordInterviewWeakness,
 }: JobsInterviewViewProps) {
+  const defaultRole = graph.profile.targetRole || defaultRoleForBranch(graph.profile.branch);
   const [tab, setTab] = useState<'search' | 'tailor' | 'interview'>('search');
 
   // Search state
-  const [query, setQuery] = useState(
-    `${graph.profile.targetRole || 'Data Analyst'} internship India 2026`
-  );
+  const [query, setQuery] = useState(`${defaultRole} internship India 2026`);
   const [searching, setSearching] = useState(false);
   const [groundingNote, setGroundingNote] = useState('');
   const [sources, setSources] = useState<Array<{ uri: string; title: string }>>([]);
@@ -73,7 +75,7 @@ export function JobsInterviewView({
 
   // JD Tailor state
   const [company, setCompany] = useState('');
-  const [roleTitle, setRoleTitle] = useState(graph.profile.targetRole || 'Data Analyst Intern');
+  const [roleTitle, setRoleTitle] = useState(`${defaultRole} Intern`);
   const [jdText, setJdText] = useState('');
   const [tailoring, setTailoring] = useState(false);
   const [tailorResult, setTailorResult] = useState<{
@@ -85,9 +87,7 @@ export function JobsInterviewView({
   } | null>(null);
 
   // Mock Interview state
-  const [interviewRole, setInterviewRole] = useState(
-    graph.profile.targetRole || 'Data Analyst Intern'
-  );
+  const [interviewRole, setInterviewRole] = useState(`${defaultRole} Intern`);
   const [question, setQuestion] = useState('');
   const [studentAnswer, setStudentAnswer] = useState('');
   const [interviewLoading, setInterviewLoading] = useState(false);
@@ -99,7 +99,17 @@ export function JobsInterviewView({
   } | null>(null);
   const [interviewHistory, setInterviewHistory] = useState<InterviewTurn[]>([]);
 
+  const [savingListingIdx, setSavingListingIdx] = useState<number | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [retryAiAction, setRetryAiAction] = useState<(() => void) | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const nextRole = graph.profile.targetRole || defaultRoleForBranch(graph.profile.branch);
+    setQuery(`${nextRole} internship India 2026`);
+    setRoleTitle(`${nextRole} Intern`);
+    setInterviewRole(`${nextRole} Intern`);
+  }, [graph.profile.targetRole, graph.profile.branch]);
 
   async function copyToClipboard(key: string, text: string) {
     try {
@@ -111,16 +121,20 @@ export function JobsInterviewView({
     }
   }
 
-  async function runSearch() {
+  async function runSearch(bypassCache = false) {
+    if (searching) return;
     setSearching(true);
     setError(null);
+    setAiBusy(false);
+    setRetryAiAction(() => () => void runSearch(true));
     try {
-      const res = await api.jobsSearch({ graph, query });
+      const res = await api.jobsSearch({ graph, query }, { bypassCache });
+      setAiBusy(Boolean(res._isSampleFallback));
       setListings(res.listings);
       setSources(res.sources || []);
       setGroundingNote(res.groundingNote || '');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Job search failed.');
+      setError(formatFriendlyError(err, 'Job search failed. Please try again.'));
     } finally {
       setSearching(false);
     }
@@ -153,24 +167,59 @@ export function JobsInterviewView({
         status: nextStatus,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update application status.');
+      setError(formatFriendlyError(err, 'Failed to update application status.'));
     } finally {
       setUpdatingAppId(null);
     }
   }
 
-  async function handleTailor(e: React.FormEvent) {
-    e.preventDefault();
-    if (!jdText.trim()) return;
-    setTailoring(true);
+  async function handleSaveListing(
+    item: {
+      company: string;
+      role: string;
+      url: string;
+      sourceTitle: string;
+      matchScore: number;
+    },
+    idx: number
+  ) {
+    if (savingListingIdx !== null) return;
+    setSavingListingIdx(idx);
     setError(null);
     try {
-      const res = await api.jdTailor({
-        graph,
-        company: company.trim() || 'Target Company',
-        role: roleTitle.trim() || 'Intern',
-        jobDescription: jdText,
+      await onSaveApplication({
+        company: item.company,
+        role: item.role,
+        url: item.url,
+        sourceTitle: item.sourceTitle,
+        matchScore: item.matchScore,
+        status: 'saved',
       });
+    } catch (err) {
+      setError(formatFriendlyError(err, 'Could not save listing to tracker.'));
+    } finally {
+      setSavingListingIdx(null);
+    }
+  }
+
+  async function handleTailor(e?: React.FormEvent, bypassCache = false) {
+    e?.preventDefault();
+    if (tailoring || !jdText.trim()) return;
+    setTailoring(true);
+    setError(null);
+    setAiBusy(false);
+    setRetryAiAction(() => () => void handleTailor(undefined, true));
+    try {
+      const res = await api.jdTailor(
+        {
+          graph,
+          company: company.trim() || 'Target Company',
+          role: roleTitle.trim() || 'Intern',
+          jobDescription: jdText,
+        },
+        { bypassCache }
+      );
+      setAiBusy(Boolean(res._isSampleFallback));
       setTailorResult(res);
       await onSaveApplication({
         company: company.trim() || 'Target Company',
@@ -184,25 +233,33 @@ export function JobsInterviewView({
         status: 'tailored',
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'JD analysis failed.');
+      setError(formatFriendlyError(err, 'JD analysis failed. Please try again.'));
     } finally {
       setTailoring(false);
     }
   }
 
-  async function handleStartOrSubmitInterview() {
-    if (question && !studentAnswer.trim()) return;
+  async function runInterviewStep(
+    prevQuestion: string,
+    prevAnswer: string,
+    bypassCache = false
+  ) {
+    if (interviewLoading || (prevQuestion && !prevAnswer)) return;
     setInterviewLoading(true);
     setError(null);
-    const prevQuestion = question;
-    const prevAnswer = studentAnswer.trim();
+    setAiBusy(false);
+    setRetryAiAction(() => () => void runInterviewStep(prevQuestion, prevAnswer, true));
     try {
-      const res = await api.mockInterview({
-        graph,
-        role: interviewRole,
-        question: prevQuestion || undefined,
-        studentAnswer: prevQuestion ? prevAnswer : undefined,
-      });
+      const res = await api.mockInterview(
+        {
+          graph,
+          role: interviewRole,
+          question: prevQuestion || undefined,
+          studentAnswer: prevQuestion ? prevAnswer : undefined,
+        },
+        { bypassCache }
+      );
+      setAiBusy(Boolean(res._isSampleFallback));
       if (res.hasEvaluation) {
         const evalResult = {
           score: res.score,
@@ -228,10 +285,14 @@ export function JobsInterviewView({
       setQuestion(res.nextQuestion);
       setStudentAnswer('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Mock interview failed.');
+      setError(formatFriendlyError(err, 'Mock interview failed. Please try again.'));
     } finally {
       setInterviewLoading(false);
     }
+  }
+
+  async function handleStartOrSubmitInterview() {
+    await runInterviewStep(question, studentAnswer.trim(), false);
   }
 
   return (
@@ -271,6 +332,12 @@ export function JobsInterviewView({
           </button>
         </div>
       </div>
+
+      <AiBusyBanner
+        visible={aiBusy}
+        loading={searching || tailoring || interviewLoading}
+        onRetry={() => retryAiAction?.()}
+      />
 
       {error && (
         <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
@@ -332,8 +399,9 @@ export function JobsInterviewView({
 
           {listings.length === 0 && graph.applications.length === 0 && (
             <EmptyStateCard
+              variant="jobs"
               title="No internships searched or saved yet"
-              description="Search Google-grounded listings tailored to your verified skills and target role, then tailor your resume and practice mock interviews."
+              description={`Search Google-grounded ${defaultRole} listings tailored to your verified B.Tech ${graph.profile.branch} skills, then tailor your resume and practice mock interviews.`}
               actionLabel={searching ? 'Searching Listings...' : 'Find Grounded Internships'}
               onAction={() => {
                 if (!searching) void runSearch();
@@ -381,19 +449,11 @@ export function JobsInterviewView({
                     </button>
                     <button
                       type="button"
-                      onClick={() =>
-                        onSaveApplication({
-                          company: item.company,
-                          role: item.role,
-                          url: item.url,
-                          sourceTitle: item.sourceTitle,
-                          matchScore: item.matchScore,
-                          status: 'saved',
-                        })
-                      }
-                      className="px-3 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg hover:bg-slate-800 whitespace-nowrap"
+                      disabled={savingListingIdx === idx}
+                      onClick={() => void handleSaveListing(item, idx)}
+                      className="px-3 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap"
                     >
-                      Save to Tracker
+                      {savingListingIdx === idx ? 'Saving...' : 'Save to Tracker'}
                     </button>
                   </div>
                 </div>
@@ -576,7 +636,7 @@ export function JobsInterviewView({
                   type="text"
                   value={company}
                   onChange={(e) => setCompany(e.target.value)}
-                  placeholder="e.g., Razorpay / Swiggy"
+                  placeholder="e.g., Target Tech Company"
                   className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
                 />
               </label>

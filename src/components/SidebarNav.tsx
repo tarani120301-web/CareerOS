@@ -12,6 +12,7 @@ import {
   Trophy,
 } from 'lucide-react';
 import type { ModuleViewId, UserProfile } from '../types/career';
+import studentAvatarImg from '../assets/images/avatar_student_profile_1796225282589.jpg';
 
 interface SidebarNavProps {
   activeView: ModuleViewId;
@@ -172,13 +173,10 @@ export function SidebarNav({
         <div className="flex items-center justify-between gap-2 pt-1">
           <div className="flex items-center gap-2 min-w-0">
             <img
-              src="/src/assets/images/avatar_student_profile_1796225282589.jpg"
+              src={studentAvatarImg}
               alt="Student profile avatar"
               referrerPolicy="no-referrer"
               className="w-6 h-6 rounded-full object-cover border border-slate-200 shrink-0 bg-slate-100"
-              onError={(e) => {
-                (e.currentTarget as HTMLImageElement).style.display = 'none';
-              }}
             />
             <span className="text-xs text-slate-600 font-medium truncate">
               B.Tech {profile.branch} Student

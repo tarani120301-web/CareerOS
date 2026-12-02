@@ -541,8 +541,8 @@ export function AuthLanding() {
             <div className="lg:col-span-7 bg-slate-900/80 border border-slate-800 rounded-2xl p-5 space-y-5">
               <div className="flex items-center justify-between border-b border-slate-800 pb-3">
                 <div>
-                  <p className="text-xs text-slate-400">Sample Student · B.Tech ECE Year 2</p>
-                  <p className="text-sm font-semibold text-white">Target: Data Analyst Intern</p>
+                  <p className="text-xs text-slate-400">Sample B.Tech Student · Year 2</p>
+                  <p className="text-sm font-semibold text-white">Personalized Career Track</p>
                 </div>
                 <span className="text-xs font-mono tabular-nums text-teal-300">
                   Readiness 74/100

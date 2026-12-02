@@ -17,11 +17,14 @@ import {
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../../lib/api';
+import { formatFriendlyError } from '../../lib/callGemini';
+import { defaultRoleForBranch } from '../../lib/profileDefaults';
 import type {
   CareerProfileGraphSnapshot,
   ModuleViewId,
   RoadmapMilestone,
 } from '../../types/career';
+import { AiBusyBanner } from '../AiBusyBanner';
 import { EmptyStateCard } from '../EmptyStateCard';
 import { MilestoneInspectorDrawer } from './roadmap/MilestoneInspectorDrawer';
 import { computeMilestoneFlowStates, RoadmapFlowchart } from './roadmap/RoadmapFlowchart';
@@ -73,10 +76,14 @@ export function RoadmapView({
     return 'flowchart';
   });
 
-  const [roleInput, setRoleInput] = useState(graph.profile.targetRole || 'Data Analyst');
+  const fallbackRole = graph.profile.targetRole || defaultRoleForBranch(graph.profile.branch);
+  const [roleInput, setRoleInput] = useState(fallbackRole);
   const [horizonWeeks, setHorizonWeeks] = useState(8);
   const [loading, setLoading] = useState(false);
   const [replanning, setReplanning] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [lastAiAction, setLastAiAction] = useState<'generate' | 'replan' | null>(null);
+  const [updatingStatusId, setUpdatingStatusId] = useState<string | null>(null);
   const [adaptationNote, setAdaptationNote] = useState('');
   const [replanHighlights, setReplanHighlights] = useState<string[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
@@ -84,6 +91,10 @@ export function RoadmapView({
   const [editDraft, setEditDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [celebrationMilestone, setCelebrationMilestone] = useState<RoadmapMilestone | null>(null);
+
+  useEffect(() => {
+    setRoleInput(graph.profile.targetRole || defaultRoleForBranch(graph.profile.branch));
+  }, [graph.profile.targetRole, graph.profile.branch]);
 
   useEffect(() => {
     try {
@@ -145,49 +156,62 @@ export function RoadmapView({
     ...sorted.map((m) => m.weekEnd || 1)
   );
 
-  async function generateRoadmap() {
+  async function generateRoadmap(bypassCache = false) {
+    if (loading || replanning) return;
     setLoading(true);
     setError(null);
+    setAiBusy(false);
+    setLastAiAction('generate');
     setReplanHighlights([]);
+    const resolvedRole = roleInput.trim() || fallbackRole;
     try {
-      const res = await api.roadmap({
-        graph,
-        targetRole: roleInput.trim() || 'Data Analyst',
-        hoursPerWeek: graph.profile.hoursPerWeek,
-        horizonWeeks,
-        previousRole: graph.profile.targetRole,
-      });
+      const res = await api.roadmap(
+        {
+          graph,
+          targetRole: resolvedRole,
+          hoursPerWeek: graph.profile.hoursPerWeek,
+          horizonWeeks,
+          previousRole: graph.profile.targetRole,
+        },
+        { bypassCache }
+      );
+      setAiBusy(Boolean(res._isSampleFallback));
       setAdaptationNote(res.adaptationSummary);
-      await onReplaceRoadmap(roleInput.trim() || 'Data Analyst', res.milestones);
+      await onReplaceRoadmap(resolvedRole, res.milestones);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to generate roadmap.');
+      setError(formatFriendlyError(err, 'Failed to generate roadmap. Please try again.'));
     } finally {
       setLoading(false);
     }
   }
 
-  async function handleReplanWithAI() {
+  async function handleReplanWithAI(bypassCache = false) {
+    if (loading || replanning) return;
     setReplanning(true);
     setError(null);
+    setAiBusy(false);
+    setLastAiAction('replan');
+    const resolvedRole = roleInput.trim() || fallbackRole;
     try {
-      const res = await api.roadmapReplan({
-        graph,
-        targetRole: roleInput.trim() || graph.profile.targetRole || 'Data Analyst',
-        hoursPerWeek: graph.profile.hoursPerWeek,
-        horizonWeeks,
-        daysLeft: daysLeftInfo.days,
-        reason: daysLeftInfo.isBehind
-          ? 'Target deadline is close or passed; compress and prioritize high-impact proof.'
-          : 'Rebalance remaining milestones to match current pace and verified skills.',
-      });
+      const res = await api.roadmapReplan(
+        {
+          graph,
+          targetRole: resolvedRole,
+          hoursPerWeek: graph.profile.hoursPerWeek,
+          horizonWeeks,
+          daysLeft: daysLeftInfo.days,
+          reason: daysLeftInfo.isBehind
+            ? 'Target deadline is close or passed; compress and prioritize high-impact proof.'
+            : 'Rebalance remaining milestones to match current pace and verified skills.',
+        },
+        { bypassCache }
+      );
+      setAiBusy(Boolean(res._isSampleFallback));
       setAdaptationNote(res.adaptationSummary);
       setReplanHighlights(res.changeHighlights || []);
-      await onReplaceRoadmap(
-        roleInput.trim() || graph.profile.targetRole || 'Data Analyst',
-        res.milestones
-      );
+      await onReplaceRoadmap(resolvedRole, res.milestones);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to re-plan roadmap with AI.');
+      setError(formatFriendlyError(err, 'Failed to re-plan roadmap with AI. Please try again.'));
     } finally {
       setReplanning(false);
     }
@@ -197,12 +221,20 @@ export function RoadmapView({
     milestoneId: string,
     nextStatus: 'todo' | 'in_progress' | 'done'
   ) {
-    await onToggleMilestone(milestoneId, nextStatus);
-    if (nextStatus === 'done') {
-      const completed = sorted.find((m) => m.id === milestoneId) || null;
-      if (completed) {
-        setCelebrationMilestone(completed);
+    if (updatingStatusId) return;
+    setUpdatingStatusId(milestoneId);
+    try {
+      await onToggleMilestone(milestoneId, nextStatus);
+      if (nextStatus === 'done') {
+        const completed = sorted.find((m) => m.id === milestoneId) || null;
+        if (completed) {
+          setCelebrationMilestone(completed);
+        }
       }
+    } catch (err) {
+      setError(formatFriendlyError(err, 'Could not update milestone status.'));
+    } finally {
+      setUpdatingStatusId(null);
     }
   }
 
@@ -381,8 +413,9 @@ export function RoadmapView({
                 </button>
                 <button
                   type="button"
+                  disabled={Boolean(updatingStatusId)}
                   onClick={() => void handleStatusChange(nextBestNode.milestone.id, 'done')}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 rounded-lg transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-60 rounded-lg transition-colors"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   <span>Mark Complete</span>
@@ -504,6 +537,18 @@ export function RoadmapView({
         </button>
       </form>
 
+      <AiBusyBanner
+        visible={aiBusy}
+        loading={loading || replanning}
+        onRetry={() => {
+          if (lastAiAction === 'replan') {
+            void handleReplanWithAI(true);
+          } else {
+            void generateRoadmap(true);
+          }
+        }}
+      />
+
       {error && (
         <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
           {error}
@@ -528,11 +573,12 @@ export function RoadmapView({
 
       {sorted.length === 0 ? (
         <EmptyStateCard
-          title="No milestones in your roadmap yet"
-          description="Generate a time-boxed weekly roadmap calibrated to your weekly hours and target role."
-          actionLabel={loading ? 'Generating Roadmap...' : 'Generate Roadmap'}
+          variant="roadmap"
+          title={`No ${fallbackRole} milestones in your roadmap yet`}
+          description={`Generate a time-boxed ${horizonWeeks}-week roadmap calibrated to your B.Tech ${graph.profile.branch} Year ${graph.profile.year} schedule (${graph.profile.hoursPerWeek} hrs/week) and auto-sync Identity.`}
+          actionLabel={loading ? 'Generating Roadmap...' : `Generate ${fallbackRole} Roadmap`}
           onAction={() => {
-            if (!loading) void generateRoadmap();
+            if (!loading && !replanning) void generateRoadmap();
           }}
           icon={Map}
         />
@@ -634,7 +680,7 @@ export function RoadmapView({
                 <button
                   type="button"
                   onClick={() => void handleStatusChange(m.id, nextStatus)}
-                  disabled={state === 'locked'}
+                  disabled={state === 'locked' || Boolean(updatingStatusId)}
                   title={state === 'locked' ? 'Complete prerequisite first' : 'Cycle milestone status'}
                   className="mt-0.5 text-slate-400 hover:text-blue-600 shrink-0 disabled:opacity-50"
                 >

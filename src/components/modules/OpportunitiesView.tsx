@@ -1,7 +1,10 @@
 import { ArrowUpDown, ExternalLink, Link2, Loader2, Search, Trophy } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { api } from '../../lib/api';
+import { formatFriendlyError } from '../../lib/callGemini';
+import { defaultRoleForBranch } from '../../lib/profileDefaults';
 import type { CareerProfileGraphSnapshot, OpportunityItem } from '../../types/career';
+import { AiBusyBanner } from '../AiBusyBanner';
 import { EmptyStateCard } from '../EmptyStateCard';
 
 interface OpportunitiesViewProps {
@@ -31,20 +34,27 @@ export function OpportunitiesView({
   const [sources, setSources] = useState<Array<{ uri: string; title: string }>>([]);
   const [typeFilter, setTypeFilter] = useState<'all' | 'hackathon' | 'oss' | 'competition'>('all');
   const [sortByFit, setSortByFit] = useState(true);
+  const [aiBusy, setAiBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function searchOpportunities() {
+  async function searchOpportunities(bypassCache = false) {
+    if (loading) return;
     setLoading(true);
     setError(null);
+    setAiBusy(false);
     try {
-      const res = await api.opportunities({ graph, focus: focus.trim() || undefined });
+      const res = await api.opportunities(
+        { graph, focus: focus.trim() || undefined },
+        { bypassCache }
+      );
+      setAiBusy(Boolean(res._isSampleFallback));
       setGroundingNote(res.groundingNote || '');
       setSources(res.sources || []);
       if (res.opportunities.length > 0) {
         await onSaveOpportunities(res.opportunities);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to search live opportunities.');
+      setError(formatFriendlyError(err, 'Failed to search live opportunities. Please try again.'));
     } finally {
       setLoading(false);
     }
@@ -84,7 +94,7 @@ export function OpportunitiesView({
             type="text"
             value={focus}
             onChange={(e) => setFocus(e.target.value)}
-            placeholder="e.g., AI hackathons India, GSoC, Kaggle tabular"
+            placeholder={`e.g., ${graph.profile.targetRole || defaultRoleForBranch(graph.profile.branch)} hackathons India, open source`}
             className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
           />
         </label>
@@ -97,6 +107,12 @@ export function OpportunitiesView({
           <span>Search Grounded Opportunities</span>
         </button>
       </form>
+
+      <AiBusyBanner
+        visible={aiBusy}
+        loading={loading}
+        onRetry={() => void searchOpportunities(true)}
+      />
 
       {error && (
         <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
@@ -131,8 +147,9 @@ export function OpportunitiesView({
 
       {graph.opportunities.length === 0 ? (
         <EmptyStateCard
+          variant="opportunities"
           title="No opportunities tracked yet"
-          description="Run a Google Search-grounded lookup to find live hackathons, open-source programs, and competitions matched to your current roadmap stage."
+          description={`Run a Google Search-grounded lookup to find live hackathons, open-source programs, and competitions matched to your ${graph.profile.targetRole || defaultRoleForBranch(graph.profile.branch)} track.`}
           actionLabel={loading ? 'Searching Live Events...' : 'Search Grounded Opportunities'}
           onAction={() => {
             if (!loading) void searchOpportunities();

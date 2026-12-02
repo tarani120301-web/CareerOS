@@ -1,11 +1,14 @@
 import { ArrowRight, CheckCircle2, Circle, FolderGit2, Link2, Loader2, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../lib/api';
+import { formatFriendlyError } from '../../lib/callGemini';
+import { defaultRoleForBranch } from '../../lib/profileDefaults';
 import type {
   CareerProfileGraphSnapshot,
   ModuleViewId,
   PortfolioProject,
 } from '../../types/career';
+import { AiBusyBanner } from '../AiBusyBanner';
 import { EmptyStateCard } from '../EmptyStateCard';
 
 interface BuildShowcaseViewProps {
@@ -42,19 +45,25 @@ export function BuildShowcaseView({
   const [weekendCount, setWeekendCount] = useState(2);
   const [loading, setLoading] = useState(false);
   const [writingId, setWritingId] = useState<string | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [retryAiAction, setRetryAiAction] = useState<(() => void) | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function proposeProject() {
+  async function proposeProject(bypassCache = false) {
+    if (loading || writingId) return;
     setLoading(true);
     setError(null);
+    setAiBusy(false);
+    setRetryAiAction(() => () => void proposeProject(true));
     try {
-      const spec = await api.proposeProject({ graph, difficulty, weekendCount });
+      const spec = await api.proposeProject({ graph, difficulty, weekendCount }, { bypassCache });
+      setAiBusy(Boolean(spec._isSampleFallback));
       await onAddProject({
         ...spec,
-        targetRole: graph.profile.targetRole || 'Software Engineer',
+        targetRole: graph.profile.targetRole || defaultRoleForBranch(graph.profile.branch),
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to generate project spec.');
+      setError(formatFriendlyError(err, 'Failed to generate project spec. Please try again.'));
     } finally {
       setLoading(false);
     }
@@ -77,18 +86,25 @@ export function BuildShowcaseView({
     });
   }
 
-  async function handleGenerateWriteUp(proj: PortfolioProject) {
+  async function handleGenerateWriteUp(proj: PortfolioProject, bypassCache = false) {
+    if (loading || writingId) return;
     setWritingId(proj.id);
     setError(null);
+    setAiBusy(false);
+    setRetryAiAction(() => () => void handleGenerateWriteUp(proj, true));
     try {
       const completedTasks = proj.tasks.filter((t) => t.done).map((t) => t.label);
-      const res = await api.projectWriteUp({
-        title: proj.title,
-        targetRole: proj.targetRole,
-        problemStatement: proj.problemStatement,
-        techStack: proj.techStack,
-        completedTasks: completedTasks.length > 0 ? completedTasks : proj.tasks.map((t) => t.label),
-      });
+      const res = await api.projectWriteUp(
+        {
+          title: proj.title,
+          targetRole: proj.targetRole,
+          problemStatement: proj.problemStatement,
+          techStack: proj.techStack,
+          completedTasks: completedTasks.length > 0 ? completedTasks : proj.tasks.map((t) => t.label),
+        },
+        { bypassCache }
+      );
+      setAiBusy(Boolean(res._isSampleFallback));
       await onUpdateProject(proj.id, {
         tasks: proj.tasks,
         status: proj.tasks.every((t) => t.done) ? 'completed' : proj.status,
@@ -97,7 +113,7 @@ export function BuildShowcaseView({
         writeUpBullets: res.impactBullets,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to generate write-up.');
+      setError(formatFriendlyError(err, 'Failed to generate write-up. Please try again.'));
     } finally {
       setWritingId(null);
     }
@@ -141,13 +157,19 @@ export function BuildShowcaseView({
 
         <button
           type="submit"
-          disabled={loading}
+          disabled={loading || Boolean(writingId)}
           className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-60 whitespace-nowrap"
         >
           {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <FolderGit2 className="w-4 h-4" />}
           <span>Propose Scoped Project</span>
         </button>
       </form>
+
+      <AiBusyBanner
+        visible={aiBusy}
+        loading={loading || Boolean(writingId)}
+        onRetry={() => retryAiAction?.()}
+      />
 
       {error && (
         <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
@@ -157,11 +179,12 @@ export function BuildShowcaseView({
 
       {graph.projects.length === 0 ? (
         <EmptyStateCard
-          title="No projects yet — start your first one"
-          description="Generate a realistic weekend-scoped project matched to your verified skills and target role, complete with milestone tasks and a portfolio rubric."
+          variant="build"
+          title={`No ${graph.profile.targetRole || defaultRoleForBranch(graph.profile.branch)} projects yet`}
+          description={`Generate a realistic ${weekendCount}-weekend project tailored to B.Tech ${graph.profile.branch} Year ${graph.profile.year} and your verified skills, complete with milestone tasks and a grading rubric.`}
           actionLabel={loading ? 'Generating Spec...' : 'Propose Scoped Project'}
           onAction={() => {
-            if (!loading) void proposeProject();
+            if (!loading && !writingId) void proposeProject();
           }}
           icon={FolderGit2}
         />
@@ -199,8 +222,8 @@ export function BuildShowcaseView({
                   </div>
 
                   <button
-                    onClick={() => handleGenerateWriteUp(proj)}
-                    disabled={writingId === proj.id}
+                    onClick={() => void handleGenerateWriteUp(proj)}
+                    disabled={loading || Boolean(writingId)}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap"
                   >
                     {writingId === proj.id ? (

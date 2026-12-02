@@ -13,6 +13,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
+import { clearLocalCareerCaches, seedDemoLocalCaches } from './activityLog';
 import type {
   CareerProfileGraphSnapshot,
   DiscoveredPath,
@@ -105,7 +106,7 @@ export async function ensureUserProfileDoc(user: User): Promise<UserProfile> {
       uid: user.uid,
       displayName: clampStr(user.displayName || 'B.Tech Student', 120) || 'B.Tech Student',
       email: clampStr(user.email || 'student@college.edu', 180),
-      branch: 'ECE',
+      branch: 'CSE',
       year: 2,
       hoursPerWeek: 8,
       interests: [],
@@ -616,8 +617,9 @@ export async function resetUserGraph(uid: string) {
   for (const sub of ['skills', 'milestones', 'projects', 'opportunities', 'applications', 'nudges']) {
     await clearSubcollection(uid, sub);
   }
+  clearLocalCareerCaches(uid);
   await updateOnboardingAndDiscover(uid, {
-    branch: 'ECE',
+    branch: 'CSE',
     year: 2,
     hoursPerWeek: 8,
     interests: [],
@@ -644,39 +646,40 @@ export async function loadDemoStudentGraph(uid: string) {
   for (const sub of ['skills', 'milestones', 'projects', 'opportunities', 'applications', 'nudges']) {
     await clearSubcollection(uid, sub);
   }
+  clearLocalCareerCaches(uid);
 
   await updateOnboardingAndDiscover(uid, {
-    branch: 'ECE',
+    branch: 'CSE',
     year: 2,
     hoursPerWeek: 10,
     interests: ['Data patterns', 'Problem solving', 'Python automation'],
-    strengths: ['Engineering math', 'Basic C/Python'],
+    strengths: ['Data structures', 'Basic Python & DBMS'],
     constraintsText: 'No prior internships. Looking for a summer 2027 Data Analyst internship.',
     onboardingCompleted: true,
     discoveredPaths: [
       {
         role: 'Data Analyst',
         matchScore: 91,
-        whyFit: 'Strong match for analytical problem solving with fast 8-week ramp from Python basics.',
-        branchLeverage: 'ECE probability & signals math transfers directly to statistical analysis.',
+        whyFit: 'Strong match for analytical problem solving with fast 8-week ramp from CSE Python & DBMS coursework.',
+        branchLeverage: 'CSE databases and discrete probability coursework transfer directly to SQL & statistical analysis.',
         timeToReadyWeeks: 8,
         coreSkillsPreview: ['SQL', 'Python (Pandas)', 'Data Visualization', 'Statistics'],
         firstStep: 'Complete 3 SQL aggregation queries on a real public dataset.',
       },
       {
         role: 'Backend Engineer',
-        matchScore: 79,
-        whyFit: 'Builds on structured C/Python logic and API design.',
-        branchLeverage: 'Digital systems & networking courses map cleanly to backend fundamentals.',
+        matchScore: 84,
+        whyFit: 'Builds directly on CSE data structures, DBMS, and REST API design.',
+        branchLeverage: 'Operating systems and DBMS courses map cleanly to scalable backend services.',
         timeToReadyWeeks: 10,
         coreSkillsPreview: ['Node.js / FastAPI', 'PostgreSQL', 'REST APIs'],
         firstStep: 'Build a single REST endpoint backed by SQLite.',
       },
       {
         role: 'AI/ML Engineer',
-        matchScore: 73,
-        whyFit: 'Appeals to math curiosity, though requires a longer prerequisite runway.',
-        branchLeverage: 'Linear algebra & calculus coursework give a solid foundation.',
+        matchScore: 76,
+        whyFit: 'Appeals to analytical problem solving, though requires a longer math/ML runway.',
+        branchLeverage: 'Algorithms and linear algebra coursework give a solid foundation.',
         timeToReadyWeeks: 14,
         coreSkillsPreview: ['Python', 'NumPy', 'Scikit-Learn'],
         firstStep: 'Train a baseline classifier on clean tabular data.',
@@ -698,6 +701,18 @@ export async function loadDemoStudentGraph(uid: string) {
       quizScore: 3,
       resources: [
         { title: 'Kaggle Learn — Pandas', url: 'https://www.kaggle.com/learn/pandas', type: 'course' },
+      ],
+    },
+    {
+      name: 'SQL Basics & Joins',
+      category: 'core',
+      status: 'verified',
+      priority: 'high',
+      source: 'quiz',
+      whyRequired: 'Foundational relational querying tested in every Data Analyst screen.',
+      quizScore: 3,
+      resources: [
+        { title: 'SQLBolt Interactive Joins', url: 'https://sqlbolt.com/', type: 'practice' },
       ],
     },
     {
@@ -730,17 +745,17 @@ export async function loadDemoStudentGraph(uid: string) {
     {
       weekStart: 1,
       weekEnd: 2,
-      title: 'Verify Python Pandas & Data Cleaning',
+      title: 'Verify Python Pandas & SQL Joins',
       moduleTag: 'learn',
-      linkedSkills: ['Python (Pandas)'],
+      linkedSkills: ['Python (Pandas)', 'SQL Basics & Joins'],
       estimatedHours: 8,
       status: 'done',
-      whyThisNow: 'Builds rapid confidence on top of your 1st-year Python basics.',
+      whyThisNow: 'Builds rapid confidence on top of your 2nd-year CSE Python & DBMS coursework.',
     },
     {
       weekStart: 3,
       weekEnd: 4,
-      title: 'Master SQL Joins, CTEs & Window Functions',
+      title: 'Master SQL Window Functions & CTEs',
       moduleTag: 'learn',
       linkedSkills: ['SQL Window Functions'],
       estimatedHours: 10,
@@ -750,7 +765,7 @@ export async function loadDemoStudentGraph(uid: string) {
     {
       weekStart: 5,
       weekEnd: 6,
-      title: 'Ship Campus Placement & Mess Feedback Analytics Dashboard',
+      title: 'Ship Campus Utility & Mess Demand Analyzer',
       moduleTag: 'build',
       linkedSkills: ['Python (Pandas)', 'SQL Window Functions'],
       estimatedHours: 12,
@@ -760,7 +775,7 @@ export async function loadDemoStudentGraph(uid: string) {
     {
       weekStart: 7,
       weekEnd: 8,
-      title: 'Compile ATS Resume & Tailor for 3 Summer Internships',
+      title: 'Compile ATS Resume & Apply to 3 Summer Internships',
       moduleTag: 'apply',
       linkedSkills: ['Tableau / Power BI Dashboards'],
       estimatedHours: 6,
@@ -788,34 +803,99 @@ export async function loadDemoStudentGraph(uid: string) {
       'Honest limitations documented in README',
     ],
     whyRecommended:
-      'Directly exercises your verified Python Pandas skill while forcing practical SQL Window Function mastery.',
+      'Directly exercises your verified Python Pandas & SQL Basics skills while forcing SQL Window Function mastery.',
+  });
+
+  await saveOpportunitiesBatch(uid, [
+    {
+      title: 'Smart India Hackathon 2026',
+      type: 'hackathon',
+      deadline: 'Rolling Campus Internal Round',
+      url: 'https://www.sih.gov.in/',
+      sourceTitle: 'Smart India Hackathon Official',
+      fitScore: 88,
+      fitReason: 'Ideal B.Tech Year 2 team hackathon to build real data & analytics software statements.',
+    },
+    {
+      title: 'GirlScript Summer of Code (GSSoC)',
+      type: 'oss',
+      deadline: 'Spring Cohort Registration',
+      url: 'https://gssoc.girlscript.tech/',
+      sourceTitle: 'GirlScript Summer of Code',
+      fitScore: 81,
+      fitReason: 'Beginner-friendly Indian open-source program for Python & data tooling PRs.',
+    },
+  ]);
+  await updateOpportunityStatus(uid, sanitizeId('Smart India Hackathon 2026'), 'applied');
+
+  await saveJobApplication(uid, {
+    company: 'Razorpay',
+    role: 'Data Analyst Intern',
+    url: 'https://razorpay.com/jobs/',
+    sourceTitle: 'Razorpay Careers',
+    matchScore: 82,
+    jdGaps: ['Tableau / Power BI Dashboards', 'Looker / Funnel Cohorts'],
+    tailoredBullets: [
+      'Built an end-to-end Campus Utility & Mess Demand Analyzer using Python (Pandas) and SQLite across 90 days of operational logs.',
+      'Authored rolling 7-day SQL window queries to surface block-level demand peaks and reduce procurement variance by [X%].',
+    ],
+    coverLetter:
+      'Dear Razorpay Hiring Team, I am a 2nd-year B.Tech CSE student targeting Data Analyst roles, verified in Python (Pandas) and SQL Joins, and currently building SQL-backed operational analytics tooling.',
+    status: 'applied',
+  });
+
+  await saveJobApplication(uid, {
+    company: 'Swiggy',
+    role: 'Business Analyst Intern',
+    url: 'https://careers.swiggy.com/',
+    sourceTitle: 'Swiggy Careers',
+    matchScore: 76,
+    jdGaps: ['SQL Window Functions', 'A/B Test Significance'],
+    tailoredBullets: [
+      'Cleaned and normalized multi-block footfall time-series records in Pandas with automated validation checks.',
+      'Designed SQL CTE pipelines summarizing peak-vs-offpeak utilization trends for weekly schedule optimization.',
+    ],
+    coverLetter:
+      'Dear Swiggy Analytics Team, I am excited to apply for the Business Analyst Intern role, bringing verified Python (Pandas) and SQL skills from my B.Tech CSE analytics sprint.',
+    status: 'tailored',
+  });
+
+  await saveJobApplication(uid, {
+    company: 'Zepto',
+    role: 'Product Analytics Intern',
+    url: 'https://www.zeptonow.com/careers',
+    sourceTitle: 'Zepto Careers',
+    matchScore: 71,
+    status: 'saved',
   });
 
   await updateIdentityFields(uid, {
-    identityHeadline: 'B.Tech ECE (2nd Year) | Aspiring Data Analyst | Python · SQL',
+    identityHeadline: 'B.Tech CSE (2nd Year) | Aspiring Data Analyst | Python · SQL',
     identityAbout:
-      'Second-year B.Tech ECE undergraduate building practical analytics workflows with Python (Pandas) and SQL. Turning campus operational data into actionable visual reports ahead of 2027 summer internships.',
+      'Second-year B.Tech CSE undergraduate building practical analytics workflows with Python (Pandas) and SQL. Turning operational logs into actionable visual reports ahead of 2027 summer internships.',
     identityResumeSummary:
-      'Analytical 2nd-year B.Tech ECE student (10 hrs/week dedicated project sprint) verified in Python Pandas and actively building SQL-backed analytics tooling.',
+      'Analytical 2nd-year B.Tech CSE student (10 hrs/week dedicated sprint) verified in Python (Pandas) & SQL Joins, actively building SQL-backed analytics tooling.',
     identityGithubReadme:
-      '### Hi, I am building in Data Analytics\n\n- **Focus:** SQL, Python (Pandas), Exploratory Analysis\n- **Current Project:** Hostel Mess & Campus Utility Demand Analyzer',
+      '### Hi, I am building in Data Analytics (B.Tech CSE Year 2)\n\n- **Verified Stack:** Python (Pandas), SQL Basics & Joins\n- **Current Project:** Hostel Mess & Campus Utility Demand Analyzer',
     identityWhyScore:
-      'Score reflects 1 verified skill (Python Pandas) and 1 active SQL portfolio project; finishing the project + SQL quiz will push readiness past 75.',
+      'Score reflects 2 verified skills (Python Pandas & SQL Joins), 1 active SQL portfolio project, and compiled Identity artifacts; finishing the project + SQL Window Functions quiz will push readiness past 75.',
     identityTopFixes: [
-      'Pass the SQL Window Functions verification quiz in Learn & Upskill.',
-      'Complete remaining 2 tasks on your Campus Demand Analyzer project.',
-      'Add a measurable benchmark to your project write-up before applying.',
+      'Pass the SQL Window Functions verification quiz in 03. Learn & Upskill.',
+      'Complete remaining 2 tasks on your Campus Demand Analyzer project to unlock Shipped proof.',
+      'Add a measured [X%] variance benchmark to your project write-up before applying.',
     ],
     readinessScore: 54,
   });
 
   await createOrUpdateNudge(uid, 'nudge_demo_sql', {
     triggerType: 'milestone_rule',
-    title: 'SQL Quiz unlocks Project Task 3 & +14 Readiness',
-    why: 'You verified Python Pandas, and your active project relies on SQL window functions.',
+    title: 'SQL Window Functions Quiz unlocks Project Task 3 & +14 Readiness',
+    why: 'You verified Python (Pandas) & SQL Joins, and your active project relies on SQL window functions.',
     suggestedPrompt: 'Review my Profile Graph and tell me the fastest way to reach 75 readiness before March.',
     targetModule: 'learn',
   });
+
+  seedDemoLocalCaches(uid);
 }
 
 export function extractGraphSnapshot(
@@ -833,5 +913,77 @@ export function extractGraphSnapshot(
     projects,
     opportunities,
     applications,
+  };
+}
+
+export function buildDeterministicIdentityPatch(params: {
+  profile: UserProfile;
+  skills: SkillNode[];
+  projects: PortfolioProject[];
+  opportunities: OpportunityItem[];
+}): {
+  identityHeadline: string;
+  identityAbout: string;
+  identityResumeSummary: string;
+  identityGithubReadme: string;
+  identityWhyScore: string;
+  identityTopFixes: string[];
+  readinessScore: number;
+} {
+  const { profile, skills, projects, opportunities } = params;
+  const role = profile.targetRole || 'Software Engineer';
+  const verified = skills.filter((s) => s.status === 'verified').map((s) => s.name);
+  const learning = skills.filter((s) => s.status === 'learning').map((s) => s.name);
+  const stack =
+    verified.length > 0
+      ? verified.slice(0, 4).join(' · ')
+      : learning.length > 0
+        ? learning.slice(0, 3).join(' · ')
+        : skills
+            .slice(0, 3)
+            .map((s) => s.name)
+            .join(' · ') || 'Core Foundations';
+
+  const shippedProjects = projects.filter((p) => p.status === 'completed');
+  const nextGap = skills.find((s) => s.status !== 'verified')?.name;
+
+  const identityHeadline = `B.Tech ${profile.branch} (Year ${profile.year}) | Aspiring ${role} | ${stack}`;
+  const identityAbout =
+    profile.identityAbout ||
+    `B.Tech ${profile.branch} (Year ${profile.year}) student focused on ${role} internships. Dedicated ${profile.hoursPerWeek} hrs/week to verified skill mastery (${verified.length} verified) and scoped engineering builds.`;
+  const identityResumeSummary = `B.Tech ${profile.branch} Year ${profile.year} candidate targeting ${role} roles with verified proficiency in ${verified.join(', ') || stack}${
+    projects.length > 0 ? ` and ${projects.length} portfolio build(s)` : ''
+  }.`;
+  const identityGithubReadme =
+    profile.identityGithubReadme ||
+    `### ${profile.displayName} — ${role} Track\n\n- Academic: B.Tech ${profile.branch} Year ${profile.year}\n- Verified Skills: ${verified.join(', ') || 'In progress'}\n- Builds: ${projects.map((p) => p.title).join(', ') || 'Scoping first project'}`;
+
+  const readinessScore = computeReadinessScore({
+    skills,
+    projects,
+    profile: { ...profile, identityResumeSummary },
+  });
+
+  const identityWhyScore = `Score ${readinessScore}/100 reflects ${verified.length} quiz-verified skill(s), ${shippedProjects.length} shipped project(s), and updated ATS resume artifacts.`;
+  const identityTopFixes = [
+    nextGap
+      ? `Pass the 3-question verification quiz for ${nextGap} in 03. Learn & Upskill.`
+      : 'Keep adding and verifying role-specific stack tools.',
+    shippedProjects.length === 0
+      ? 'Finish and ship 1 scoped project in 04. Build & Showcase.'
+      : 'Add measured [X%] performance benchmarks to your shipped project bullets.',
+    opportunities.length === 0
+      ? 'Participate in 1 hackathon or open-source cohort in 05. Opportunities.'
+      : 'Tailor 2 applications in 07. Internships & Jobs.',
+  ];
+
+  return {
+    identityHeadline,
+    identityAbout,
+    identityResumeSummary,
+    identityGithubReadme,
+    identityWhyScore,
+    identityTopFixes,
+    readinessScore,
   };
 }

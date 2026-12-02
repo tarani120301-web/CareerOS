@@ -1,7 +1,14 @@
 import { Check, Compass, Loader2 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../../lib/api';
+import { formatFriendlyError } from '../../lib/callGemini';
+import {
+  starterInterestsForBranch,
+  starterStrengthsForBranch,
+} from '../../lib/profileDefaults';
 import type { DiscoveredPath, UserProfile } from '../../types/career';
+import { AiBusyBanner } from '../AiBusyBanner';
+import { EmptyStateCard } from '../EmptyStateCard';
 
 interface OnboardingDiscoverProps {
   profile: UserProfile;
@@ -24,14 +31,14 @@ export function OnboardingDiscover({
   profile,
   onSaveDiscoverResults,
 }: OnboardingDiscoverProps) {
-  const [branch, setBranch] = useState(profile.branch || 'ECE');
+  const [branch, setBranch] = useState(profile.branch || 'CSE');
   const [year, setYear] = useState(profile.year || 2);
   const [hoursPerWeek, setHoursPerWeek] = useState(profile.hoursPerWeek || 8);
   const [interestsRaw, setInterestsRaw] = useState(
-    profile.interests.join(', ') || 'Problem solving, data patterns'
+    profile.interests.join(', ') || starterInterestsForBranch(profile.branch || 'CSE')
   );
   const [strengthsRaw, setStrengthsRaw] = useState(
-    profile.strengths.join(', ') || 'Basic C/Python from coursework'
+    profile.strengths.join(', ') || starterStrengthsForBranch(profile.branch || 'CSE', profile.year || 2)
   );
   const [constraintsText, setConstraintsText] = useState(
     profile.constraintsText || 'No prior internships yet; looking for a realistic starter path.'
@@ -40,9 +47,35 @@ export function OnboardingDiscover({
 
   const [loading, setLoading] = useState(false);
   const [locking, setLocking] = useState<string | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string>('');
   const [paths, setPaths] = useState<DiscoveredPath[]>(profile.discoveredPaths || []);
+
+  useEffect(() => {
+    const nextBranch = profile.branch || 'CSE';
+    const nextYear = profile.year || 2;
+    setBranch(nextBranch);
+    setYear(nextYear);
+    setHoursPerWeek(profile.hoursPerWeek || 8);
+    setInterestsRaw(profile.interests.join(', ') || starterInterestsForBranch(nextBranch));
+    setStrengthsRaw(profile.strengths.join(', ') || starterStrengthsForBranch(nextBranch, nextYear));
+    setConstraintsText(
+      profile.constraintsText || 'No prior internships yet; looking for a realistic starter path.'
+    );
+    setTargetDeadline(profile.targetDeadline || '2027-03-01');
+    setPaths(profile.discoveredPaths || []);
+  }, [
+    profile.uid,
+    profile.branch,
+    profile.year,
+    profile.hoursPerWeek,
+    profile.interests,
+    profile.strengths,
+    profile.constraintsText,
+    profile.targetDeadline,
+    profile.discoveredPaths,
+  ]);
 
   function applyVaguePreset() {
     setInterestsRaw('Unsure yet, maybe data or AI, want a stable tech internship');
@@ -51,10 +84,12 @@ export function OnboardingDiscover({
     setHoursPerWeek(8);
   }
 
-  async function handleAnalyze(e: React.FormEvent) {
-    e.preventDefault();
+  async function handleAnalyze(e?: React.FormEvent, bypassCache = false) {
+    e?.preventDefault();
+    if (loading || locking) return;
     setLoading(true);
     setError(null);
+    setAiBusy(false);
     try {
       const interests = interestsRaw
         .split(',')
@@ -65,15 +100,19 @@ export function OnboardingDiscover({
         .map((s) => s.trim())
         .filter(Boolean);
 
-      const res = await api.discover({
-        branch,
-        year,
-        hoursPerWeek,
-        interests,
-        strengths,
-        constraintsText,
-      });
+      const res = await api.discover(
+        {
+          branch,
+          year,
+          hoursPerWeek,
+          interests,
+          strengths,
+          constraintsText,
+        },
+        { bypassCache }
+      );
 
+      setAiBusy(Boolean(res._isSampleFallback));
       setNote(res.interpretationNote);
       setPaths(res.topPaths);
       await onSaveDiscoverResults({
@@ -88,13 +127,14 @@ export function OnboardingDiscover({
         targetDeadline,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not run discovery analysis.');
+      setError(formatFriendlyError(err, 'Could not run discovery analysis. Please try again.'));
     } finally {
       setLoading(false);
     }
   }
 
   async function handleLockPath(path: DiscoveredPath) {
+    if (loading || locking) return;
     setLocking(path.role);
     setError(null);
     try {
@@ -119,7 +159,7 @@ export function OnboardingDiscover({
         targetDeadline,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to lock target career path.');
+      setError(formatFriendlyError(err, 'Failed to lock target career path. Please try again.'));
     } finally {
       setLocking(null);
     }
@@ -135,7 +175,8 @@ export function OnboardingDiscover({
         <button
           type="button"
           onClick={applyVaguePreset}
-          className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 whitespace-nowrap"
+          disabled={loading || Boolean(locking)}
+          className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
         >
           Test &quot;Unsure / Zero Experience&quot; Input
         </button>
@@ -203,27 +244,27 @@ export function OnboardingDiscover({
             <span className="text-xs font-medium text-slate-700">
               Interests (comma-separated, vague is totally fine)
             </span>
-            <input
-              type="text"
-              value={interestsRaw}
-              onChange={(e) => setInterestsRaw(e.target.value)}
-              placeholder="e.g., puzzles, data, backend APIs, unsure"
-              className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-            />
-          </label>
+              <input
+                type="text"
+                value={interestsRaw}
+                onChange={(e) => setInterestsRaw(e.target.value)}
+                placeholder={`e.g., ${starterInterestsForBranch(branch)}`}
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </label>
 
-          <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-slate-700">
-              Current Strengths / Coursework
-            </span>
-            <input
-              type="text"
-              value={strengthsRaw}
-              onChange={(e) => setStrengthsRaw(e.target.value)}
-              placeholder="e.g., Basic Python, C, Engineering Math"
-              className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
-            />
-          </label>
+            <label className="block space-y-1.5">
+              <span className="text-xs font-medium text-slate-700">
+                Current Strengths / Coursework
+              </span>
+              <input
+                type="text"
+                value={strengthsRaw}
+                onChange={(e) => setStrengthsRaw(e.target.value)}
+                placeholder={`e.g., ${starterStrengthsForBranch(branch, year)}`}
+                className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
+              />
+            </label>
         </div>
 
         <label className="block space-y-1.5">
@@ -235,6 +276,12 @@ export function OnboardingDiscover({
             className="w-full px-3 py-2 text-sm bg-white border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-600"
           />
         </label>
+
+        <AiBusyBanner
+          visible={aiBusy}
+          loading={loading}
+          onRetry={() => void handleAnalyze(undefined, true)}
+        />
 
         {error && (
           <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
@@ -248,7 +295,7 @@ export function OnboardingDiscover({
           </span>
           <button
             type="submit"
-            disabled={loading}
+            disabled={loading || Boolean(locking)}
             className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-60 transition-colors whitespace-nowrap"
           >
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Compass className="w-4 h-4" />}
@@ -264,7 +311,20 @@ export function OnboardingDiscover({
         </div>
       )}
 
-      {paths.length > 0 && (
+      {paths.length === 0 ? (
+        <EmptyStateCard
+          variant="discover"
+          title={`Discover your best-fit B.Tech ${branch} Year ${year} tracks`}
+          description="Submit your interests, coursework strengths, and weekly hours above to get 3 ranked career paths—locking a role automatically seeds your Roadmap, Skill Gaps, and Identity."
+          actionLabel={loading ? 'Analyzing Profile...' : 'Find Top 3 Paths'}
+          onAction={() => {
+            if (!loading && !locking) {
+              void handleAnalyze();
+            }
+          }}
+          icon={Compass}
+        />
+      ) : (
         <div className="grid md:grid-cols-3 gap-5">
           {paths.map((p) => {
             const isSelected = profile.targetRole === p.role;
@@ -304,8 +364,8 @@ export function OnboardingDiscover({
 
                 <button
                   onClick={() => handleLockPath(p)}
-                  disabled={Boolean(locking)}
-                  className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
+                  disabled={loading || Boolean(locking)}
+                  className={`w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap disabled:opacity-60 ${
                     isSelected
                       ? 'bg-emerald-600 text-white'
                       : 'bg-slate-900 text-white hover:bg-slate-800'
@@ -314,7 +374,7 @@ export function OnboardingDiscover({
                   {locking === p.role ? (
                     <>
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Building Roadmap...</span>
+                      <span>Building Roadmap &amp; Skills...</span>
                     </>
                   ) : isSelected ? (
                     <>
@@ -322,7 +382,7 @@ export function OnboardingDiscover({
                       <span>Active Track (Rebuild Roadmap)</span>
                     </>
                   ) : (
-                    <span>Lock Role & Generate Roadmap</span>
+                    <span>Lock Role &amp; Auto-Build Plan</span>
                   )}
                 </button>
               </div>

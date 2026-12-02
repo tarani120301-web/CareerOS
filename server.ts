@@ -3,8 +3,10 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { sanitizeAiErrorMessage } from './server/gemini.ts';
 import { runCareerAgentChat } from './server/services/agent.ts';
 import {
+  runBootstrapPlanModule,
   runDiscoverModule,
   runIdentityModule,
   runJdTailorModule,
@@ -19,6 +21,7 @@ import {
   runSkillExplainModule,
   runSkillFlashcardsModule,
   runSkillQuizModule,
+  runSkillStudyPackModule,
 } from './server/services/modules.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -29,14 +32,14 @@ app.use(express.json({ limit: '2mb' }));
 
 function sendApiError(res: Response, error: unknown) {
   const errObj = error as { status?: number; message?: string };
-  const message = errObj?.message || 'Unexpected AI service error.';
+  const rawMessage = errObj?.message || '';
   const status =
     typeof errObj?.status === 'number' && errObj.status >= 400 && errObj.status < 600
       ? errObj.status
-      : message.includes('GEMINI_API_KEY')
+      : rawMessage.includes('GEMINI_API_KEY')
         ? 503
         : 500;
-  res.status(status).json({ error: message });
+  res.status(status).json({ error: sanitizeAiErrorMessage(error) });
 }
 
 app.get('/api/health', (_req: Request, res: Response) => {
@@ -55,6 +58,11 @@ app.post('/api/modules/discover', async (req: Request, res: Response) => {
 app.post('/api/modules/roadmap', async (req: Request, res: Response) => {
   try {
     const { mode } = req.body as { mode?: string };
+    if (mode === 'bootstrap') {
+      const data = await runBootstrapPlanModule(req.body);
+      res.json(data);
+      return;
+    }
     if (mode === 'replan') {
       const data = await runRoadmapReplanModule(req.body);
       res.json(data);
@@ -72,6 +80,11 @@ app.post('/api/modules/learn', async (req: Request, res: Response) => {
     const { mode } = req.body as { mode?: string };
     if (mode === 'quiz') {
       const data = await runSkillQuizModule(req.body);
+      res.json(data);
+      return;
+    }
+    if (mode === 'study_pack') {
+      const data = await runSkillStudyPackModule(req.body);
       res.json(data);
       return;
     }

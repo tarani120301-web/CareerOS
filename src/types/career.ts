@@ -145,8 +145,17 @@ export interface CareerProfileGraphSnapshot {
 
 export interface AgentToolTrace {
   tool: string;
+  fnName?: string;
   summary: string;
   sources?: Array<{ title: string; uri: string }>;
+}
+
+export interface ActivityFeedItem {
+  id: string;
+  timestamp: number;
+  chain: string;
+  detail: string;
+  module: ModuleViewId;
 }
 
 export interface ProposedGraphMutation {

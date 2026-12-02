@@ -16,7 +16,10 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { api } from '../../lib/api';
+import { formatFriendlyError } from '../../lib/callGemini';
+import { defaultRoleForBranch } from '../../lib/profileDefaults';
 import type { CareerProfileGraphSnapshot, ModuleViewId, SkillNode } from '../../types/career';
+import { AiBusyBanner } from '../AiBusyBanner';
 import { EmptyStateCard } from '../EmptyStateCard';
 import { SkillTreeMap } from './learn/SkillTreeMap';
 import { StudyToolsPanel } from './learn/StudyToolsPanel';
@@ -75,7 +78,7 @@ const DEFAULT_LEARN_STATE: PersistedLearnState = {
   scoreHistoryBySkill: {},
   focusMinutesBySkill: {},
   completedPlannerDays: [],
-  streakDays: 3,
+  streakDays: 0,
   xpBonus: 0,
 };
 
@@ -107,6 +110,19 @@ export function LearnUpskillView({
 
   useEffect(() => {
     try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw) {
+        setLearnState({ ...DEFAULT_LEARN_STATE, ...(JSON.parse(raw) as Partial<PersistedLearnState>) });
+      } else {
+        setLearnState(DEFAULT_LEARN_STATE);
+      }
+    } catch {
+      setLearnState(DEFAULT_LEARN_STATE);
+    }
+  }, [storageKey, graph.skills.length]);
+
+  useEffect(() => {
+    try {
       localStorage.setItem(storageKey, JSON.stringify(learnState));
     } catch {
       // ignore storage error
@@ -121,21 +137,23 @@ export function LearnUpskillView({
   // Quiz state
   const [quizSkill, setQuizSkill] = useState<SkillNode | null>(null);
   const [quizLoading, setQuizLoading] = useState(false);
+  const [submittingQuiz, setSubmittingQuiz] = useState(false);
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [lockedCorrectIds, setLockedCorrectIds] = useState<Set<string>>(new Set());
   const [quizSubmitted, setQuizSubmitted] = useState(false);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
 
-  // Explain simply & flashcards state per skill
+  // Explain simply & flashcards state per skill (loaded in one combined studyPack call)
   const [explainBySkill, setExplainBySkill] = useState<Record<string, SkillExplanation>>({});
-  const [explainingId, setExplainingId] = useState<string | null>(null);
   const [flashcardsBySkill, setFlashcardsBySkill] = useState<Record<string, FlashcardItem[]>>({});
-  const [flashcardLoadingId, setFlashcardLoadingId] = useState<string | null>(null);
+  const [studyPackLoadingId, setStudyPackLoadingId] = useState<string | null>(null);
   const [cardIndexBySkill, setCardIndexBySkill] = useState<Record<string, number>>({});
   const [cardFlippedBySkill, setCardFlippedBySkill] = useState<Record<string, boolean>>({});
   const [cardHintBySkill, setCardHintBySkill] = useState<Record<string, boolean>>({});
 
+  const [aiBusy, setAiBusy] = useState(false);
+  const [retryAiAction, setRetryAiAction] = useState<(() => void) | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   // Map skill -> linked Roadmap Step number & title
@@ -158,24 +176,33 @@ export function LearnUpskillView({
     return map;
   }, [graph.skills, graph.milestones]);
 
-  async function handleAnalyzeGaps() {
+  async function handleAnalyzeGaps(bypassCache = false) {
+    if (loadingPlan) return;
     setLoadingPlan(true);
     setError(null);
+    setAiBusy(false);
+    setRetryAiAction(() => () => void handleAnalyzeGaps(true));
+    const resolvedRole = graph.profile.targetRole || defaultRoleForBranch(graph.profile.branch);
     try {
-      const res = await api.learnPlan({
-        graph,
-        targetRole: graph.profile.targetRole || 'Data Analyst',
-      });
+      const res = await api.learnPlan(
+        {
+          graph,
+          targetRole: resolvedRole,
+        },
+        { bypassCache }
+      );
+      setAiBusy(Boolean(res._isSampleFallback));
       setPlanSummary(res.summary);
       await onSaveSkillPlan(res.gaps);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to analyze skill gaps.');
+      setError(formatFriendlyError(err, 'Failed to analyze skill gaps. Please try again.'));
     } finally {
       setLoadingPlan(false);
     }
   }
 
-  async function handleStartQuiz(skill: SkillNode) {
+  async function handleStartQuiz(skill: SkillNode, bypassCache = false) {
+    if (quizLoading || submittingQuiz) return;
     setQuizSkill(skill);
     setQuizLoading(true);
     setQuestions([]);
@@ -184,60 +211,73 @@ export function LearnUpskillView({
     setQuizSubmitted(false);
     setSyncNotice(null);
     setError(null);
+    setAiBusy(false);
+    setRetryAiAction(() => () => void handleStartQuiz(skill, true));
     try {
-      const res = await api.learnQuiz({
-        topic: skill.name,
-        targetRole: graph.profile.targetRole || 'Software Engineer',
-      });
+      const res = await api.learnQuiz(
+        {
+          topic: skill.name,
+          targetRole: graph.profile.targetRole || defaultRoleForBranch(graph.profile.branch),
+        },
+        { bypassCache }
+      );
+      setAiBusy(Boolean(res._isSampleFallback));
       setQuestions(res.questions);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load verification quiz.');
+      setError(formatFriendlyError(err, 'Could not load verification quiz. Please try again.'));
     } finally {
       setQuizLoading(false);
     }
   }
 
   async function handleSubmitQuiz() {
-    if (!quizSkill || questions.length === 0) return;
-    let score = 0;
-    const nextCorrect = new Set<string>();
-    questions.forEach((q) => {
-      if (answers[q.id] === q.correctIndex) {
-        score += 1;
-        nextCorrect.add(q.id);
-      }
-    });
-    setLockedCorrectIds(nextCorrect);
-    setQuizSubmitted(true);
+    if (!quizSkill || questions.length === 0 || submittingQuiz) return;
+    setSubmittingQuiz(true);
+    try {
+      let score = 0;
+      const nextCorrect = new Set<string>();
+      questions.forEach((q) => {
+        if (answers[q.id] === q.correctIndex) {
+          score += 1;
+          nextCorrect.add(q.id);
+        }
+      });
+      setLockedCorrectIds(nextCorrect);
+      setQuizSubmitted(true);
 
-    const scorePct = Math.round((score / questions.length) * 100);
-    setLearnState((prev) => {
-      const prevHist = prev.scoreHistoryBySkill[quizSkill.id] || [];
-      const nextHist = [
-        ...prevHist,
-        { attempt: `#${prevHist.length + 1}`, scorePct },
-      ].slice(-6);
-      return {
-        ...prev,
-        scoreHistoryBySkill: {
-          ...prev.scoreHistoryBySkill,
-          [quizSkill.id]: nextHist,
-        },
-        xpBonus: prev.xpBonus + 20,
-      };
-    });
+      const scorePct = Math.round((score / questions.length) * 100);
+      setLearnState((prev) => {
+        const prevHist = prev.scoreHistoryBySkill[quizSkill.id] || [];
+        const nextHist = [
+          ...prevHist,
+          { attempt: `#${prevHist.length + 1}`, scorePct },
+        ].slice(-6);
+        return {
+          ...prev,
+          scoreHistoryBySkill: {
+            ...prev.scoreHistoryBySkill,
+            [quizSkill.id]: nextHist,
+          },
+          xpBonus: prev.xpBonus + 20,
+        };
+      });
 
-    if (score >= 2) {
-      const syncResult = await onMarkSkillVerified(quizSkill, score);
-      if (syncResult) {
-        const milestonePart =
-          syncResult.updatedMilestones.length > 0
-            ? ` Updated Roadmap (${syncResult.updatedMilestones.join(', ')})`
-            : '';
-        setSyncNotice(
-          `Verified ${quizSkill.name}!${milestonePart} Readiness is now ${syncResult.newReadinessScore}%.`
-        );
+      if (score >= 2) {
+        const syncResult = await onMarkSkillVerified(quizSkill, score);
+        if (syncResult) {
+          const milestonePart =
+            syncResult.updatedMilestones.length > 0
+              ? ` Updated Roadmap (${syncResult.updatedMilestones.join(', ')})`
+              : '';
+          setSyncNotice(
+            `Verified ${quizSkill.name}!${milestonePart} Readiness is now ${syncResult.newReadinessScore}%.`
+          );
+        }
       }
+    } catch (err) {
+      setError(formatFriendlyError(err, 'Could not verify quiz score. Please try again.'));
+    } finally {
+      setSubmittingQuiz(false);
     }
   }
 
@@ -252,39 +292,42 @@ export function LearnUpskillView({
     setQuizSubmitted(false);
   }
 
-  async function handleExplainSimply(skill: SkillNode) {
-    setExplainingId(skill.id);
-    setError(null);
-    try {
-      const res = await api.learnExplain({
-        skillName: skill.name,
-        targetRole: graph.profile.targetRole || 'Software Engineer',
-        branch: graph.profile.branch,
-      });
-      setExplainBySkill((prev) => ({ ...prev, [skill.id]: res }));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not generate simple explanation.');
-    } finally {
-      setExplainingId(null);
+  async function loadStudyPack(
+    skill: SkillNode,
+    bypassCache = false
+  ) {
+    if (studyPackLoadingId) return;
+    // If both explanation & flashcards are already loaded locally, no network call needed
+    if (
+      !bypassCache &&
+      explainBySkill[skill.id] &&
+      (flashcardsBySkill[skill.id]?.length || 0) > 0
+    ) {
+      return;
     }
-  }
-
-  async function handleGenerateFlashcards(skill: SkillNode) {
-    setFlashcardLoadingId(skill.id);
+    setStudyPackLoadingId(skill.id);
     setError(null);
+    setAiBusy(false);
+    setRetryAiAction(() => () => void loadStudyPack(skill, true));
     try {
-      const res = await api.learnFlashcards({
-        skillName: skill.name,
-        targetRole: graph.profile.targetRole || 'Software Engineer',
-      });
+      const res = await api.learnStudyPack(
+        {
+          skillName: skill.name,
+          targetRole: graph.profile.targetRole || defaultRoleForBranch(graph.profile.branch),
+          branch: graph.profile.branch,
+        },
+        { bypassCache }
+      );
+      setAiBusy(Boolean(res._isSampleFallback));
+      setExplainBySkill((prev) => ({ ...prev, [skill.id]: res.explanation }));
       setFlashcardsBySkill((prev) => ({ ...prev, [skill.id]: res.cards }));
       setCardIndexBySkill((prev) => ({ ...prev, [skill.id]: 0 }));
       setCardFlippedBySkill((prev) => ({ ...prev, [skill.id]: false }));
       setCardHintBySkill((prev) => ({ ...prev, [skill.id]: false }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not generate flashcards.');
+      setError(formatFriendlyError(err, 'Could not load study pack. Please try again.'));
     } finally {
-      setFlashcardLoadingId(null);
+      setStudyPackLoadingId(null);
     }
   }
 
@@ -312,7 +355,7 @@ export function LearnUpskillView({
       return {
         ...prev,
         completedPlannerDays: nextDays,
-        streakDays: Math.max(3, nextDays.length),
+        streakDays: nextDays.length,
       };
     });
   }
@@ -340,14 +383,20 @@ export function LearnUpskillView({
         </div>
         <button
           type="button"
-          onClick={handleAnalyzeGaps}
-          disabled={loadingPlan}
+          onClick={() => void handleAnalyzeGaps()}
+          disabled={loadingPlan || quizLoading || submittingQuiz}
           className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-60 whitespace-nowrap"
         >
           {loadingPlan ? <Loader2 className="w-4 h-4 animate-spin" /> : <BookOpen className="w-4 h-4" />}
           <span>Analyze Skill Gaps for {graph.profile.targetRole || 'Target Role'}</span>
         </button>
       </div>
+
+      <AiBusyBanner
+        visible={aiBusy}
+        loading={loadingPlan || quizLoading || Boolean(studyPackLoadingId)}
+        onRetry={() => retryAiAction?.()}
+      />
 
       {error && (
         <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
@@ -482,10 +531,10 @@ export function LearnUpskillView({
                 <button
                   type="button"
                   onClick={() => void handleSubmitQuiz()}
-                  disabled={Object.keys(answers).length < questions.length}
+                  disabled={submittingQuiz || Object.keys(answers).length < questions.length}
                   className="px-4 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg hover:bg-slate-800 disabled:opacity-50"
                 >
-                  Submit &amp; Verify Skill
+                  {submittingQuiz ? 'Verifying...' : 'Submit & Verify Skill'}
                 </button>
               ) : (
                 <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap items-center justify-between gap-3 text-sm font-medium text-slate-900">
@@ -518,8 +567,9 @@ export function LearnUpskillView({
 
       {graph.skills.length === 0 ? (
         <EmptyStateCard
-          title="No skill nodes tracked yet"
-          description="Diff your Career Profile Graph against your target role to surface prioritized skill gaps, curated resources, and 3-question verification quizzes."
+          variant="learn"
+          title={`No skill nodes mapped for ${graph.profile.targetRole || defaultRoleForBranch(graph.profile.branch)} yet`}
+          description={`Compare your B.Tech ${graph.profile.branch} Year ${graph.profile.year} Profile Graph against your target role to surface prioritized skill gaps, resources, and verification quizzes.`}
           actionLabel={loadingPlan ? 'Analyzing Skill Gaps...' : 'Analyze Skill Gaps'}
           onAction={() => {
             if (!loadingPlan) void handleAnalyzeGaps();
@@ -740,11 +790,11 @@ export function LearnUpskillView({
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => void handleExplainSimply(skill)}
-                          disabled={explainingId === skill.id}
+                          onClick={() => void loadStudyPack(skill)}
+                          disabled={Boolean(studyPackLoadingId) || loadingPlan}
                           className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-slate-100 text-slate-800 rounded-lg hover:bg-slate-200 disabled:opacity-60 whitespace-nowrap"
                         >
-                          {explainingId === skill.id ? (
+                          {studyPackLoadingId === skill.id ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
                           ) : (
                             <Lightbulb className="w-3.5 h-3.5 text-amber-600" />
@@ -754,11 +804,11 @@ export function LearnUpskillView({
 
                         <button
                           type="button"
-                          onClick={() => void handleGenerateFlashcards(skill)}
-                          disabled={flashcardLoadingId === skill.id}
+                          onClick={() => void loadStudyPack(skill)}
+                          disabled={Boolean(studyPackLoadingId) || loadingPlan}
                           className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium bg-slate-100 text-slate-800 rounded-lg hover:bg-slate-200 disabled:opacity-60 whitespace-nowrap"
                         >
-                          {flashcardLoadingId === skill.id ? (
+                          {studyPackLoadingId === skill.id ? (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
                           ) : (
                             <Layers className="w-3.5 h-3.5 text-indigo-600" />
@@ -769,7 +819,8 @@ export function LearnUpskillView({
                         <button
                           type="button"
                           onClick={() => void handleStartQuiz(skill)}
-                          className="px-3.5 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg hover:bg-slate-800 whitespace-nowrap"
+                          disabled={quizLoading || submittingQuiz}
+                          className="px-3.5 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap"
                         >
                           {skill.status === 'verified' ? 'Retake Quiz' : 'Verify with 3-Q Quiz'}
                         </button>

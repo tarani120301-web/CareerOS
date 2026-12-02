@@ -1,7 +1,11 @@
 import { AlertTriangle, Check, CheckCircle2, Eye, FileBadge2, Loader2, Printer, RefreshCw, ShieldCheck } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../../lib/api';
+import { formatFriendlyError } from '../../lib/callGemini';
+import { computeReadinessScore } from '../../lib/firestoreGraph';
+import { defaultRoleForBranch, placeholderHeadline } from '../../lib/profileDefaults';
 import type { CareerProfileGraphSnapshot } from '../../types/career';
+import { AiBusyBanner } from '../AiBusyBanner';
 import { EmptyStateCard } from '../EmptyStateCard';
 
 interface IdentityViewProps {
@@ -29,6 +33,8 @@ export function IdentityView({ graph, onSaveIdentity }: IdentityViewProps) {
 
   const [tab, setTab] = useState<'editor' | 'resume' | 'portfolio'>('editor');
   const [loading, setLoading] = useState(false);
+  const [savingManual, setSavingManual] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -149,18 +155,26 @@ export function IdentityView({ graph, onSaveIdentity }: IdentityViewProps) {
     githubReadme,
   ]);
 
-  async function handleCompile() {
+  async function handleCompile(bypassCache = false) {
+    if (loading || savingManual) return;
     setLoading(true);
     setError(null);
+    setAiBusy(false);
     try {
-      const res = await api.identity({ graph });
+      const res = await api.identity({ graph }, { bypassCache });
+      setAiBusy(Boolean(res._isSampleFallback));
+      const syncedScore = computeReadinessScore({
+        skills,
+        projects,
+        profile: { ...profile, identityResumeSummary: res.resumeSummary },
+      });
       setHeadline(res.headline);
       setAbout(res.about);
       setResumeSummary(res.resumeSummary);
       setGithubReadme(res.githubReadmeMd);
       setWhyScore(res.whyScore);
       setTopFixes(res.topFixes);
-      setScore(res.readinessScore);
+      setScore(syncedScore);
       await onSaveIdentity({
         identityHeadline: res.headline,
         identityAbout: res.about,
@@ -168,28 +182,36 @@ export function IdentityView({ graph, onSaveIdentity }: IdentityViewProps) {
         identityGithubReadme: res.githubReadmeMd,
         identityWhyScore: res.whyScore,
         identityTopFixes: res.topFixes,
-        readinessScore: res.readinessScore,
+        readinessScore: syncedScore,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to compile Professional Identity.');
+      setError(formatFriendlyError(err, 'Failed to compile Professional Identity. Please try again.'));
     } finally {
       setLoading(false);
     }
   }
 
   async function handleManualSave() {
+    if (loading || savingManual) return;
+    setSavingManual(true);
     setError(null);
-    await onSaveIdentity({
-      identityHeadline: headline,
-      identityAbout: about,
-      identityResumeSummary: resumeSummary,
-      identityGithubReadme: githubReadme,
-      identityWhyScore: whyScore,
-      identityTopFixes: topFixes,
-      readinessScore: score,
-    });
-    setSavedToast(true);
-    setTimeout(() => setSavedToast(false), 2000);
+    try {
+      await onSaveIdentity({
+        identityHeadline: headline,
+        identityAbout: about,
+        identityResumeSummary: resumeSummary,
+        identityGithubReadme: githubReadme,
+        identityWhyScore: whyScore,
+        identityTopFixes: topFixes,
+        readinessScore: score,
+      });
+      setSavedToast(true);
+      setTimeout(() => setSavedToast(false), 2000);
+    } catch (err) {
+      setError(formatFriendlyError(err, 'Failed to save identity edits. Please try again.'));
+    } finally {
+      setSavingManual(false);
+    }
   }
 
   return (
@@ -232,14 +254,22 @@ export function IdentityView({ graph, onSaveIdentity }: IdentityViewProps) {
           </div>
 
           <button
-            onClick={handleCompile}
-            disabled={loading}
+            onClick={() => void handleCompile()}
+            disabled={loading || savingManual}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-60 whitespace-nowrap"
           >
             {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
             <span>Compile from Profile Graph</span>
           </button>
         </div>
+      </div>
+
+      <div className="no-print">
+        <AiBusyBanner
+          visible={aiBusy}
+          loading={loading}
+          onRetry={() => void handleCompile(true)}
+        />
       </div>
 
       {error && (
@@ -280,17 +310,31 @@ export function IdentityView({ graph, onSaveIdentity }: IdentityViewProps) {
       </section>
 
       {tab === 'editor' && (
-        <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
-          <label className="block space-y-1.5">
-            <span className="text-xs font-medium text-slate-700">LinkedIn Headline</span>
-            <input
-              type="text"
-              value={headline}
-              onChange={(e) => setHeadline(e.target.value)}
-              placeholder="B.Tech ECE | Aspiring Data Analyst | SQL · Python"
-              className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+        <div className="space-y-4">
+          {!headline && !about && !resumeSummary && (
+            <EmptyStateCard
+              variant="identity"
+              title="No compiled identity artifacts yet"
+              description={`Compile your LinkedIn headline, ATS resume summary, and GitHub README directly from your B.Tech ${profile.branch} (Year ${profile.year}) Profile Graph—zero fabricated claims.`}
+              actionLabel={loading ? 'Compiling Identity...' : 'Compile from Profile Graph'}
+              onAction={() => {
+                if (!loading) void handleCompile();
+              }}
+              icon={FileBadge2}
             />
-          </label>
+          )}
+
+          <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
+            <label className="block space-y-1.5">
+              <span className="text-xs font-medium text-slate-700">LinkedIn Headline</span>
+              <input
+                type="text"
+                value={headline}
+                onChange={(e) => setHeadline(e.target.value)}
+                placeholder={placeholderHeadline(profile.branch, profile.year, profile.targetRole)}
+                className="w-full px-3 py-2 text-sm border border-slate-200 rounded-lg"
+              />
+            </label>
 
           <label className="block space-y-1.5">
             <span className="text-xs font-medium text-slate-700">ATS Resume Summary</span>
@@ -327,13 +371,15 @@ export function IdentityView({ graph, onSaveIdentity }: IdentityViewProps) {
               All artifacts are grounded strictly in verified Profile Graph nodes and editable anytime.
             </span>
             <button
-              onClick={handleManualSave}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg hover:bg-slate-800 whitespace-nowrap"
+              onClick={() => void handleManualSave()}
+              disabled={loading || savingManual}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg hover:bg-slate-800 disabled:opacity-60 whitespace-nowrap"
             >
               {savedToast ? <Check className="w-3.5 h-3.5" /> : <FileBadge2 className="w-3.5 h-3.5" />}
-              <span>{savedToast ? 'Saved to Graph' : 'Save Edits'}</span>
+              <span>{savingManual ? 'Saving...' : savedToast ? 'Saved to Graph' : 'Save Edits'}</span>
             </button>
           </div>
+        </div>
         </div>
       )}
 
@@ -417,7 +463,7 @@ export function IdentityView({ graph, onSaveIdentity }: IdentityViewProps) {
               <h2 className="text-2xl font-bold text-slate-900">{profile.displayName}</h2>
               <p className="text-sm text-slate-600 mt-1">
                 {profile.email} · B.Tech {profile.branch} (Year {profile.year}) · Target:{' '}
-                {profile.targetRole || 'Software / Data Intern'}
+                {profile.targetRole || defaultRoleForBranch(profile.branch)}
               </p>
             </div>
 
@@ -521,6 +567,7 @@ export function IdentityView({ graph, onSaveIdentity }: IdentityViewProps) {
             <h3 className="text-sm font-semibold text-slate-900">Featured Builds</h3>
             {projects.length === 0 ? (
               <EmptyStateCard
+                variant="identity"
                 title="No featured builds yet"
                 description="Ship your first scoped project in 04. Build & Showcase to automatically populate your public portfolio and ATS resume bullets."
                 icon={FileBadge2}
