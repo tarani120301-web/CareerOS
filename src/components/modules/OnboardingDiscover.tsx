@@ -242,7 +242,7 @@ export function OnboardingDiscover({
           </div>
         )}
 
-        <div className="flex items-center justify-between pt-1">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           <span className="text-xs text-slate-500">
             Writes directly to your Profile Graph and seeds Module 02 (Roadmap)
           </span>

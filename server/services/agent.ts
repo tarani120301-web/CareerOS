@@ -320,6 +320,7 @@ RULES:
         toolTrace.push({
           tool: '5. Opportunities',
           summary: `Found ${data.opportunities.length} search-grounded events`,
+          sources: (data.sources || []).slice(0, 4),
         });
         if (data.opportunities.length > 0) {
           proposedMutations.push({
@@ -355,6 +356,26 @@ RULES:
         toolTrace.push({
           tool: '7. Internships & Jobs',
           summary: `Found ${data.listings.length} grounded openings`,
+          sources: (data.sources || []).slice(0, 4),
+        });
+        data.listings.slice(0, 3).forEach((listing, idx) => {
+          proposedMutations.push({
+            id: `mut_app_${Date.now()}_${idx}`,
+            type: 'save_application',
+            title: `Save Listing: ${listing.role} @ ${listing.company}`,
+            why: `Match ${listing.matchScore}% — ${listing.whyMatch}`,
+            requiresConfirmation: false,
+            payload: {
+              application: {
+                company: listing.company,
+                role: listing.role,
+                url: listing.url,
+                sourceTitle: listing.sourceTitle,
+                matchScore: listing.matchScore,
+                status: 'saved',
+              },
+            },
+          });
         });
       }
 

@@ -146,6 +146,7 @@ export interface CareerProfileGraphSnapshot {
 export interface AgentToolTrace {
   tool: string;
   summary: string;
+  sources?: Array<{ title: string; uri: string }>;
 }
 
 export interface ProposedGraphMutation {

@@ -1,4 +1,4 @@
-import { Check, Loader2, Send, ShieldAlert, Sparkles, X } from 'lucide-react';
+import { Check, ExternalLink, Loader2, Send, ShieldAlert, Sparkles, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import type {
@@ -143,7 +143,7 @@ export function AgentDrawer({
   return (
     <div className="no-print fixed inset-0 z-50 flex justify-end bg-slate-900/30">
       <div className="w-full max-w-lg bg-white h-full border-l border-slate-200 flex flex-col">
-        <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+        <div className="px-4 sm:px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <div>
             <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
               <Sparkles className="w-4 h-4 text-blue-600" />
@@ -156,13 +156,14 @@ export function AgentDrawer({
           </div>
           <button
             onClick={onClose}
+            aria-label="Close Agent Drawer"
             className="p-1.5 text-slate-400 hover:text-slate-900 rounded-md"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-5">
           {messages.length <= 1 && (
             <div className="space-y-2">
               <p className="text-xs font-medium text-slate-500">Try a multi-step agent workflow</p>
@@ -186,11 +187,35 @@ export function AgentDrawer({
               className={`space-y-2.5 ${m.role === 'user' ? 'flex flex-col items-end' : ''}`}
             >
               {m.toolTrace && m.toolTrace.length > 0 && (
-                <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-1 text-xs">
-                  <p className="font-semibold text-slate-700">Tools Executed</p>
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 space-y-2 text-xs">
+                  <p className="font-semibold text-slate-700">
+                    Tools Executed ({m.toolTrace.length} {m.toolTrace.length === 1 ? 'step' : 'steps'})
+                  </p>
                   {m.toolTrace.map((t, idx) => (
-                    <div key={idx} className="text-slate-600">
-                      <span className="font-medium text-slate-800">{t.tool}:</span> {t.summary}
+                    <div key={idx} className="space-y-1 text-slate-600">
+                      <div>
+                        <span className="font-mono text-[11px] text-slate-400 mr-1.5">
+                          0{idx + 1}.
+                        </span>
+                        <span className="font-medium text-slate-800">{t.tool}:</span> {t.summary}
+                      </div>
+                      {t.sources && t.sources.length > 0 && (
+                        <div className="pl-5 flex flex-wrap gap-1.5">
+                          {t.sources.map((src, sIdx) => (
+                            <a
+                              key={sIdx}
+                              href={src.uri}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 bg-white border border-slate-200 rounded text-[11px] text-blue-600 hover:underline max-w-[210px]"
+                              title={src.title}
+                            >
+                              <span className="truncate">{src.title || 'Source'}</span>
+                              <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                            </a>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>

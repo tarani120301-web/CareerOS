@@ -1,7 +1,12 @@
-import { CheckCircle2, Circle, FolderGit2, Loader2, Sparkles } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Circle, FolderGit2, Link2, Loader2, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../lib/api';
-import type { CareerProfileGraphSnapshot, PortfolioProject } from '../../types/career';
+import type {
+  CareerProfileGraphSnapshot,
+  ModuleViewId,
+  PortfolioProject,
+} from '../../types/career';
+import { EmptyStateCard } from '../EmptyStateCard';
 
 interface BuildShowcaseViewProps {
   graph: CareerProfileGraphSnapshot;
@@ -24,12 +29,14 @@ interface BuildShowcaseViewProps {
       writeUpBullets: string[];
     }
   ) => Promise<void>;
+  onNavigate?: (view: ModuleViewId) => void;
 }
 
 export function BuildShowcaseView({
   graph,
   onAddProject,
   onUpdateProject,
+  onNavigate,
 }: BuildShowcaseViewProps) {
   const [difficulty, setDifficulty] = useState('beginner');
   const [weekendCount, setWeekendCount] = useState(2);
@@ -37,8 +44,7 @@ export function BuildShowcaseView({
   const [writingId, setWritingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  async function handlePropose(e: React.FormEvent) {
-    e.preventDefault();
+  async function proposeProject() {
     setLoading(true);
     setError(null);
     try {
@@ -52,6 +58,11 @@ export function BuildShowcaseView({
     } finally {
       setLoading(false);
     }
+  }
+
+  async function handlePropose(e: React.FormEvent) {
+    e.preventDefault();
+    await proposeProject();
   }
 
   async function handleToggleTask(proj: PortfolioProject, taskId: string) {
@@ -145,12 +156,15 @@ export function BuildShowcaseView({
       )}
 
       {graph.projects.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-xl p-8 text-center space-y-2">
-          <p className="text-sm font-medium text-slate-900">No portfolio projects added yet.</p>
-          <p className="text-xs text-slate-500">
-            Propose a scoped project above matched to your verified skills and target role.
-          </p>
-        </div>
+        <EmptyStateCard
+          title="No projects yet — start your first one"
+          description="Generate a realistic weekend-scoped project matched to your verified skills and target role, complete with milestone tasks and a portfolio rubric."
+          actionLabel={loading ? 'Generating Spec...' : 'Propose Scoped Project'}
+          onAction={() => {
+            if (!loading) void proposeProject();
+          }}
+          icon={FolderGit2}
+        />
       ) : (
         <div className="space-y-5">
           {graph.projects.map((proj) => {
@@ -198,10 +212,42 @@ export function BuildShowcaseView({
                   </button>
                 </div>
 
-                <p className="text-xs text-slate-600">
-                  <span className="font-semibold text-slate-800">Why recommended: </span>
-                  {proj.whyRecommended}
-                </p>
+                <div className="space-y-2">
+                  <p className="text-xs text-slate-600">
+                    <span className="font-semibold text-slate-800">Why recommended: </span>
+                    {proj.whyRecommended}
+                  </p>
+                  {(() => {
+                    const sortedMs = [...graph.milestones].sort((a, b) => a.order - b.order);
+                    const linkedSteps = sortedMs
+                      .map((m, idx) => ({ m, stepNum: idx + 1 }))
+                      .filter(({ m }) => {
+                        if (m.moduleTag === 'build') return true;
+                        const techLower = proj.techStack.map((t) => t.toLowerCase());
+                        return m.linkedSkills.some((ls) =>
+                          techLower.some(
+                            (tl) => tl.includes(ls.toLowerCase()) || ls.toLowerCase().includes(tl)
+                          )
+                        );
+                      });
+                    if (linkedSteps.length === 0) return null;
+                    return (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {linkedSteps.slice(0, 2).map(({ m, stepNum }) => (
+                          <span
+                            key={m.id}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-md"
+                          >
+                            <Link2 className="w-3 h-3" />
+                            <span>
+                              Linked to Roadmap Step {stepNum}: {m.title}
+                            </span>
+                          </span>
+                        ))}
+                      </div>
+                    );
+                  })()}
+                </div>
 
                 <div className="grid md:grid-cols-2 gap-6">
                   <div className="space-y-2">
@@ -238,15 +284,43 @@ export function BuildShowcaseView({
 
                 {(proj.writeUpSummary || proj.writeUpBullets.length > 0) && (
                   <div className="border-t border-slate-100 pt-4 space-y-2">
-                    <h3 className="text-xs font-semibold text-slate-900">
-                      Generated Write-Up & Resume Bullets (Synced to Identity)
-                    </h3>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h3 className="text-xs font-semibold text-slate-900">
+                        Generated Write-Up & Resume Bullets (Synced to Identity)
+                      </h3>
+                      {onNavigate && (
+                        <button
+                          type="button"
+                          onClick={() => onNavigate('identity')}
+                          className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:underline"
+                        >
+                          <span>Preview in 06. Identity & ATS Resume</span>
+                          <ArrowRight className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
                     <p className="text-xs text-slate-700 leading-relaxed">{proj.writeUpSummary}</p>
                     <ul className="list-disc pl-5 text-xs text-slate-700 space-y-1">
                       {proj.writeUpBullets.map((b, idx) => (
                         <li key={idx}>{b}</li>
                       ))}
                     </ul>
+                  </div>
+                )}
+
+                {proj.status === 'completed' && !proj.writeUpSummary && onNavigate && (
+                  <div className="bg-emerald-50 border border-emerald-200 rounded-lg p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <span className="text-emerald-900 font-medium">
+                      Project shipped! Matching Roadmap build step updated. Generate a write-up or compile your ATS Resume next.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('identity')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 font-semibold bg-emerald-700 text-white rounded-md hover:bg-emerald-800"
+                    >
+                      <span>Open 06. Identity</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
                   </div>
                 )}
               </div>

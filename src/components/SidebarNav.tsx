@@ -169,11 +169,24 @@ export function SidebarNav({
           </button>
         </div>
 
-        <div className="flex items-center justify-between pt-1">
-          <span className="text-xs text-slate-500 truncate max-w-[155px]">{profile.displayName}</span>
+        <div className="flex items-center justify-between gap-2 pt-1">
+          <div className="flex items-center gap-2 min-w-0">
+            <img
+              src="/src/assets/images/avatar_student_profile_1796225282589.jpg"
+              alt="Student profile avatar"
+              referrerPolicy="no-referrer"
+              className="w-6 h-6 rounded-full object-cover border border-slate-200 shrink-0 bg-slate-100"
+              onError={(e) => {
+                (e.currentTarget as HTMLImageElement).style.display = 'none';
+              }}
+            />
+            <span className="text-xs text-slate-600 font-medium truncate">
+              B.Tech {profile.branch} Student
+            </span>
+          </div>
           <button
             onClick={onSignOut}
-            className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-900 whitespace-nowrap"
+            className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-900 whitespace-nowrap shrink-0"
           >
             <LogOut className="w-3.5 h-3.5" />
             <span>Sign out</span>

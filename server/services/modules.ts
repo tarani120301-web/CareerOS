@@ -213,6 +213,108 @@ Every milestone must explain whyThisNow in plain language.`,
   };
 }
 
+export async function runRoadmapReplanModule(input: {
+  graph: CareerProfileGraphSnapshot;
+  targetRole: string;
+  hoursPerWeek?: number;
+  horizonWeeks?: number;
+  daysLeft?: number | null;
+  reason?: string;
+}) {
+  ensureGeminiConfigured();
+  const hours = input.hoursPerWeek || input.graph.profile.hoursPerWeek || 8;
+  const horizon = input.horizonWeeks || 8;
+  const completed = input.graph.milestones.filter((m) => m.status === 'done');
+
+  const prompt = `Target Role: ${input.targetRole}
+Available Hours/Week: ${hours}
+Remaining Horizon: ${horizon} weeks${typeof input.daysLeft === 'number' ? ` (${input.daysLeft} days left to target date)` : ''}
+Re-plan Reason: ${input.reason || 'Student is slightly behind schedule and wants a realistic catch-up plan.'}
+Already Completed Milestones (KEEP these as done):
+${JSON.stringify(completed.map((m) => ({ weekStart: m.weekStart, weekEnd: m.weekEnd, title: m.title, moduleTag: m.moduleTag })))}
+Current Profile Graph:
+${compactGraphSummary(input.graph)}
+
+Adjust the roadmap so the student can realistically reach ${input.targetRole} readiness without burnout. Keep completed milestones and rebalance the remaining milestones.`;
+
+  const res = await withRetry(() =>
+    ai.models.generateContent({
+      model: GEMINI_MODEL,
+      contents: prompt,
+      config: {
+        thinkingConfig: FAST_THINKING,
+        systemInstruction: `You are CareerOS Roadmap Recovery Planner.
+Rebalance the student's remaining milestones realistically to fit hoursPerWeek and remaining weeks.
+Preserve completed milestones at the start (with weekStart/weekEnd preserved or cleanly ordered) and consolidate lower-priority items if behind.
+Explain clearly in adaptationSummary and 2-3 crisp changeHighlights what changed and why.`,
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            adaptationSummary: { type: Type.STRING },
+            changeHighlights: { type: Type.ARRAY, items: { type: Type.STRING } },
+            milestones: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  weekStart: { type: Type.INTEGER },
+                  weekEnd: { type: Type.INTEGER },
+                  title: { type: Type.STRING },
+                  moduleTag: { type: Type.STRING },
+                  linkedSkills: { type: Type.ARRAY, items: { type: Type.STRING } },
+                  estimatedHours: { type: Type.INTEGER },
+                  whyThisNow: { type: Type.STRING },
+                  status: { type: Type.STRING },
+                },
+                required: [
+                  'weekStart',
+                  'weekEnd',
+                  'title',
+                  'moduleTag',
+                  'linkedSkills',
+                  'estimatedHours',
+                  'whyThisNow',
+                ],
+              },
+            },
+          },
+          required: ['adaptationSummary', 'changeHighlights', 'milestones'],
+        },
+      },
+    })
+  );
+
+  const parsed = safeJsonParse<{
+    adaptationSummary: string;
+    changeHighlights: string[];
+    milestones: Array<{
+      weekStart: number;
+      weekEnd: number;
+      title: string;
+      moduleTag: string;
+      linkedSkills: string[];
+      estimatedHours: number;
+      whyThisNow: string;
+      status?: string;
+    }>;
+  }>(res.text, { adaptationSummary: '', changeHighlights: [], milestones: [] });
+
+  return {
+    adaptationSummary: String(parsed.adaptationSummary || ''),
+    changeHighlights: Array.isArray(parsed.changeHighlights) ? parsed.changeHighlights : [],
+    milestones: Array.isArray(parsed.milestones)
+      ? parsed.milestones.map((m) => ({
+          ...m,
+          status:
+            m.status === 'done' || m.status === 'in_progress' || m.status === 'todo'
+              ? m.status
+              : 'todo',
+        }))
+      : [],
+  };
+}
+
 // 3. Learn & Upskill Module
 export async function runLearnPlanModule(input: {
   graph: CareerProfileGraphSnapshot;
@@ -335,6 +437,111 @@ export async function runSkillQuizModule(input: { topic: string; targetRole: str
       explanation: string;
     }>;
   }>(res.text, { topic: input.topic, questions: [] });
+}
+
+export async function runSkillExplainModule(input: {
+  skillName: string;
+  targetRole: string;
+  branch?: string;
+}) {
+  ensureGeminiConfigured();
+  const prompt = `Explain "${input.skillName}" simply for a B.Tech ${input.branch || 'Engineering'} student preparing for a ${input.targetRole} role.
+Include a memorable everyday analogy, a plain-language core explanation (2-3 sentences), one concrete technical/internship example, and one key takeaway.`;
+
+  const res = await withRetry(() =>
+    ai.models.generateContent({
+      model: GEMINI_MODEL,
+      contents: prompt,
+      config: {
+        thinkingConfig: FAST_THINKING,
+        systemInstruction:
+          'Be clear, jargon-light, accurate, and encouraging. Avoid long essays—keep each field crisp and scannable.',
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            skillName: { type: Type.STRING },
+            analogyTitle: { type: Type.STRING },
+            simpleExplanation: { type: Type.STRING },
+            realWorldExample: { type: Type.STRING },
+            keyTakeaway: { type: Type.STRING },
+          },
+          required: [
+            'skillName',
+            'analogyTitle',
+            'simpleExplanation',
+            'realWorldExample',
+            'keyTakeaway',
+          ],
+        },
+      },
+    })
+  );
+
+  return safeJsonParse<{
+    skillName: string;
+    analogyTitle: string;
+    simpleExplanation: string;
+    realWorldExample: string;
+    keyTakeaway: string;
+  }>(res.text, {
+    skillName: input.skillName,
+    analogyTitle: `${input.skillName} Mental Model`,
+    simpleExplanation: '',
+    realWorldExample: '',
+    keyTakeaway: '',
+  });
+}
+
+export async function runSkillFlashcardsModule(input: {
+  skillName: string;
+  targetRole: string;
+}) {
+  ensureGeminiConfigured();
+  const prompt = `Generate 5 high-yield active-recall flashcards for "${input.skillName}" geared toward ${input.targetRole} internship interviews and practical tasks.`;
+
+  const res = await withRetry(() =>
+    ai.models.generateContent({
+      model: GEMINI_MODEL,
+      contents: prompt,
+      config: {
+        thinkingConfig: FAST_THINKING,
+        systemInstruction:
+          'Keep fronts concise (question or scenario) and backs practical and clear (1-3 sentences), plus a short hint.',
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            skillName: { type: Type.STRING },
+            cards: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  id: { type: Type.STRING },
+                  front: { type: Type.STRING },
+                  back: { type: Type.STRING },
+                  hint: { type: Type.STRING },
+                },
+                required: ['id', 'front', 'back', 'hint'],
+              },
+            },
+          },
+          required: ['skillName', 'cards'],
+        },
+      },
+    })
+  );
+
+  const parsed = safeJsonParse<{
+    skillName: string;
+    cards: Array<{ id: string; front: string; back: string; hint: string }>;
+  }>(res.text, { skillName: input.skillName, cards: [] });
+
+  return {
+    skillName: String(parsed.skillName || input.skillName),
+    cards: Array.isArray(parsed.cards) ? parsed.cards : [],
+  };
 }
 
 // 4. Build & Showcase Module

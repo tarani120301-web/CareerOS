@@ -5,7 +5,7 @@ export async function evaluateProactiveNudges(
   uid: string,
   graph: CareerProfileGraphSnapshot
 ): Promise<void> {
-  const { profile, skills, projects, milestones } = graph;
+  const { profile, skills, projects, milestones, applications } = graph;
 
   // 1. Seeded B.Tech seasonal calendar nudge (only once)
   await createOrUpdateNudge(uid, 'nudge_sih_oss_calendar', {
@@ -50,6 +50,17 @@ export async function evaluateProactiveNudges(
       why: 'You completed a roadmap milestone—time to convert theory into a scoped portfolio artifact.',
       suggestedPrompt: `Propose a beginner-friendly 2-weekend portfolio project for ${profile.targetRole}.`,
       targetModule: 'build',
+    });
+  }
+
+  // 5. Rule-triggered: Ready to apply (readiness >= 60 with 0 tracked applications)
+  if (profile.readinessScore >= 60 && applications.length === 0 && profile.targetRole) {
+    await createOrUpdateNudge(uid, 'nudge_ready_to_apply', {
+      triggerType: 'readiness_jump',
+      title: `Readiness at ${profile.readinessScore}/100 — start applying for ${profile.targetRole} internships`,
+      why: 'Your verified skills and builds cross the 60% internship readiness threshold. Tailor your resume to live openings now.',
+      suggestedPrompt: `Find 3 matching ${profile.targetRole} internships in India and check how my Profile Graph stacks up.`,
+      targetModule: 'jobs',
     });
   }
 }

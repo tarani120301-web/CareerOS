@@ -514,14 +514,25 @@ export async function saveJobApplication(
     const ref = doc(db, 'users', uid, 'applications', id);
     const existing = await getDoc(ref);
     if (existing.exists()) {
+      const prev = existing.data() as Record<string, unknown>;
       await updateDoc(ref, {
-        jdGaps: safeArray<string>(app.jdGaps).slice(0, 15).map((g) => clampStr(g, 200)),
-        tailoredBullets: safeArray<string>(app.tailoredBullets)
-          .slice(0, 15)
-          .map((b) => clampStr(b, 350)),
-        coverLetter: clampStr(app.coverLetter || '', 3500),
-        matchScore: clampInt(app.matchScore, 0, 100, 60),
-        status: app.status || 'tailored',
+        jdGaps:
+          app.jdGaps !== undefined
+            ? safeArray<string>(app.jdGaps).slice(0, 15).map((g) => clampStr(g, 200))
+            : safeArray<string>(prev.jdGaps).slice(0, 15).map((g) => clampStr(g, 200)),
+        tailoredBullets:
+          app.tailoredBullets !== undefined
+            ? safeArray<string>(app.tailoredBullets).slice(0, 15).map((b) => clampStr(b, 350))
+            : safeArray<string>(prev.tailoredBullets).slice(0, 15).map((b) => clampStr(b, 350)),
+        coverLetter:
+          app.coverLetter !== undefined
+            ? clampStr(app.coverLetter, 3500)
+            : clampStr(String(prev.coverLetter || ''), 3500),
+        matchScore:
+          app.matchScore !== undefined
+            ? clampInt(app.matchScore, 0, 100, 60)
+            : clampInt(prev.matchScore, 0, 100, 60),
+        status: app.status || (prev.status as 'saved' | 'tailored' | 'applied') || 'tailored',
         updatedAt: serverTimestamp(),
       });
     } else {

@@ -1,7 +1,20 @@
-import { Briefcase, ExternalLink, Loader2, MessageSquare, Search } from 'lucide-react';
+import {
+  Briefcase,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  ExternalLink,
+  Link2,
+  Loader2,
+  MessageSquare,
+  Search,
+  Sparkles,
+} from 'lucide-react';
 import { useState } from 'react';
 import { api } from '../../lib/api';
-import type { CareerProfileGraphSnapshot } from '../../types/career';
+import type { CareerProfileGraphSnapshot, JobApplication } from '../../types/career';
+import { EmptyStateCard } from '../EmptyStateCard';
 
 interface JobsInterviewViewProps {
   graph: CareerProfileGraphSnapshot;
@@ -19,6 +32,15 @@ interface JobsInterviewViewProps {
   onRecordInterviewWeakness: (skillTag: string) => Promise<void>;
 }
 
+interface InterviewTurn {
+  question: string;
+  answer: string;
+  score: number;
+  strengths: string[];
+  improvements: string[];
+  weaknessSkillTag: string;
+}
+
 export function JobsInterviewView({
   graph,
   onSaveApplication,
@@ -32,6 +54,7 @@ export function JobsInterviewView({
   );
   const [searching, setSearching] = useState(false);
   const [groundingNote, setGroundingNote] = useState('');
+  const [sources, setSources] = useState<Array<{ uri: string; title: string }>>([]);
   const [listings, setListings] = useState<
     Array<{
       company: string;
@@ -42,6 +65,11 @@ export function JobsInterviewView({
       whyMatch: string;
     }>
   >([]);
+
+  // Saved Applications UI state
+  const [expandedAppId, setExpandedAppId] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [updatingAppId, setUpdatingAppId] = useState<string | null>(null);
 
   // JD Tailor state
   const [company, setCompany] = useState('');
@@ -69,21 +97,65 @@ export function JobsInterviewView({
     improvements: string[];
     weaknessSkillTag: string;
   } | null>(null);
+  const [interviewHistory, setInterviewHistory] = useState<InterviewTurn[]>([]);
 
   const [error, setError] = useState<string | null>(null);
 
-  async function handleSearch(e: React.FormEvent) {
-    e.preventDefault();
+  async function copyToClipboard(key: string, text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedKey(key);
+      setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 2000);
+    } catch {
+      // Clipboard fallback ignored silently in restricted iframes
+    }
+  }
+
+  async function runSearch() {
     setSearching(true);
     setError(null);
     try {
       const res = await api.jobsSearch({ graph, query });
       setListings(res.listings);
+      setSources(res.sources || []);
       setGroundingNote(res.groundingNote || '');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Job search failed.');
     } finally {
       setSearching(false);
+    }
+  }
+
+  async function handleSearch(e: React.FormEvent) {
+    e.preventDefault();
+    await runSearch();
+  }
+
+  function handleTailorFromListing(item: { company: string; role: string }) {
+    setCompany(item.company);
+    setRoleTitle(item.role);
+    setTab('tailor');
+  }
+
+  async function handleStatusChange(
+    app: JobApplication,
+    nextStatus: 'saved' | 'tailored' | 'applied'
+  ) {
+    setUpdatingAppId(app.id);
+    setError(null);
+    try {
+      await onSaveApplication({
+        company: app.company,
+        role: app.role,
+        url: app.url,
+        sourceTitle: app.sourceTitle,
+        matchScore: app.matchScore,
+        status: nextStatus,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update application status.');
+    } finally {
+      setUpdatingAppId(null);
     }
   }
 
@@ -119,22 +191,36 @@ export function JobsInterviewView({
   }
 
   async function handleStartOrSubmitInterview() {
+    if (question && !studentAnswer.trim()) return;
     setInterviewLoading(true);
     setError(null);
+    const prevQuestion = question;
+    const prevAnswer = studentAnswer.trim();
     try {
       const res = await api.mockInterview({
         graph,
         role: interviewRole,
-        question: question || undefined,
-        studentAnswer: question ? studentAnswer : undefined,
+        question: prevQuestion || undefined,
+        studentAnswer: prevQuestion ? prevAnswer : undefined,
       });
       if (res.hasEvaluation) {
-        setFeedback({
+        const evalResult = {
           score: res.score,
           strengths: res.strengths,
           improvements: res.improvements,
           weaknessSkillTag: res.weaknessSkillTag,
-        });
+        };
+        setFeedback(evalResult);
+        if (prevQuestion) {
+          setInterviewHistory((prev) => [
+            {
+              question: prevQuestion,
+              answer: prevAnswer,
+              ...evalResult,
+            },
+            ...prev,
+          ]);
+        }
         if (res.weaknessSkillTag) {
           await onRecordInterviewWeakness(res.weaknessSkillTag);
         }
@@ -153,10 +239,12 @@ export function JobsInterviewView({
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <p className="text-xs font-medium text-slate-500">Module 07 · How do I get selected?</p>
-          <h1 className="text-2xl font-bold text-slate-900">Internships, JD Tailoring & Mock Interview</h1>
+          <h1 className="text-2xl font-bold text-slate-900">
+            Internships, JD Tailoring & Mock Interview
+          </h1>
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+        <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto max-w-full">
           <button
             onClick={() => setTab('search')}
             className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
@@ -219,6 +307,41 @@ export function JobsInterviewView({
 
           {groundingNote && <p className="text-xs text-slate-500">{groundingNote}</p>}
 
+          {sources.length > 0 && (
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2">
+              <p className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+                <Link2 className="w-3.5 h-3.5 text-blue-600" />
+                <span>Verified Google Search Grounding Citations ({sources.length})</span>
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {sources.map((src, idx) => (
+                  <a
+                    key={idx}
+                    href={src.uri}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-slate-200 rounded-md text-xs text-blue-600 hover:underline max-w-xs"
+                  >
+                    <span className="truncate">{src.title || src.uri}</span>
+                    <ExternalLink className="w-3 h-3 shrink-0" />
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {listings.length === 0 && graph.applications.length === 0 && (
+            <EmptyStateCard
+              title="No internships searched or saved yet"
+              description="Search Google-grounded listings tailored to your verified skills and target role, then tailor your resume and practice mock interviews."
+              actionLabel={searching ? 'Searching Listings...' : 'Find Grounded Internships'}
+              onAction={() => {
+                if (!searching) void runSearch();
+              }}
+              icon={Briefcase}
+            />
+          )}
+
           {listings.length > 0 && (
             <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100">
               {listings.map((item, idx) => (
@@ -230,7 +353,9 @@ export function JobsInterviewView({
                     <div className="flex items-center gap-2 text-xs text-slate-500">
                       <span>{item.company}</span>
                       <span aria-hidden="true">·</span>
-                      <span className="font-mono tabular-nums">Match {item.matchScore}%</span>
+                      <span className="font-mono tabular-nums font-semibold text-blue-700">
+                        Match {item.matchScore}%
+                      </span>
                     </div>
                     <h3 className="text-sm font-semibold text-slate-900">{item.role}</h3>
                     <p className="text-xs text-slate-600">{item.whyMatch}</p>
@@ -245,21 +370,32 @@ export function JobsInterviewView({
                     </a>
                   </div>
 
-                  <button
-                    onClick={() =>
-                      onSaveApplication({
-                        company: item.company,
-                        role: item.role,
-                        url: item.url,
-                        sourceTitle: item.sourceTitle,
-                        matchScore: item.matchScore,
-                        status: 'saved',
-                      })
-                    }
-                    className="px-3 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg hover:bg-slate-800 whitespace-nowrap"
-                  >
-                    Save to Tracker
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleTailorFromListing(item)}
+                      className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200 rounded-lg hover:bg-blue-100 whitespace-nowrap"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Tailor JD</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSaveApplication({
+                          company: item.company,
+                          role: item.role,
+                          url: item.url,
+                          sourceTitle: item.sourceTitle,
+                          matchScore: item.matchScore,
+                          status: 'saved',
+                        })
+                      }
+                      className="px-3 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg hover:bg-slate-800 whitespace-nowrap"
+                    >
+                      Save to Tracker
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -267,30 +403,160 @@ export function JobsInterviewView({
 
           {graph.applications.length > 0 && (
             <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-              <h2 className="text-sm font-semibold text-slate-900">Saved Applications</h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-slate-900">
+                  Saved Applications ({graph.applications.length})
+                </h2>
+                <span className="text-xs text-slate-500">
+                  Update status to Applied to sync your Overview Funnel & KPIs
+                </span>
+              </div>
               <div className="divide-y divide-slate-100 text-xs">
-                {graph.applications.map((app) => (
-                  <div key={app.id} className="py-2.5 flex items-center justify-between gap-4">
-                    <div>
-                      <p className="font-semibold text-slate-900">
-                        {app.role} — {app.company}
-                      </p>
-                      <p className="text-slate-500">
-                        Match {app.matchScore}% · Status: {app.status}
-                      </p>
+                {graph.applications.map((app) => {
+                  const isExpanded = expandedAppId === app.id;
+                  const hasTailoredContent =
+                    app.jdGaps.length > 0 || app.tailoredBullets.length > 0 || Boolean(app.coverLetter);
+
+                  return (
+                    <div key={app.id} className="py-3 space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="space-y-0.5">
+                          <p className="font-semibold text-slate-900">
+                            {app.role} — {app.company}
+                          </p>
+                          <p className="text-slate-500">
+                            Match <span className="font-mono tabular-nums">{app.matchScore}%</span>
+                            {app.jdGaps.length > 0 && ` · ${app.jdGaps.length} JD gaps`}
+                            {app.tailoredBullets.length > 0 &&
+                              ` · ${app.tailoredBullets.length} tailored bullets`}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <select
+                            aria-label={`Application status for ${app.role} at ${app.company}`}
+                            value={app.status}
+                            disabled={updatingAppId === app.id}
+                            onChange={(e) =>
+                              void handleStatusChange(
+                                app,
+                                e.target.value as 'saved' | 'tailored' | 'applied'
+                              )
+                            }
+                            className="px-2.5 py-1.5 text-xs font-medium bg-slate-50 border border-slate-200 rounded-lg"
+                          >
+                            <option value="saved">Saved</option>
+                            <option value="tailored">Tailored</option>
+                            <option value="applied">Applied</option>
+                          </select>
+
+                          <button
+                            type="button"
+                            onClick={() => handleTailorFromListing({ company: app.company, role: app.role })}
+                            className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg whitespace-nowrap"
+                          >
+                            Tailor
+                          </button>
+
+                          {hasTailoredContent && (
+                            <button
+                              type="button"
+                              onClick={() => setExpandedAppId(isExpanded ? null : app.id)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 hover:bg-blue-100 rounded-lg whitespace-nowrap"
+                            >
+                              <span>{isExpanded ? 'Hide Details' : 'View Tailoring'}</span>
+                              {isExpanded ? (
+                                <ChevronUp className="w-3.5 h-3.5" />
+                              ) : (
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              )}
+                            </button>
+                          )}
+
+                          {app.url && (
+                            <a
+                              href={app.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-blue-600 hover:underline whitespace-nowrap"
+                            >
+                              <span>Listing</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+
+                      {isExpanded && hasTailoredContent && (
+                        <div className="bg-slate-50 border border-slate-200 rounded-lg p-3.5 space-y-3">
+                          {app.jdGaps.length > 0 && (
+                            <div>
+                              <p className="font-semibold text-slate-800 mb-1">Missing JD Gaps</p>
+                              <p className="text-red-700">{app.jdGaps.join(' · ')}</p>
+                            </div>
+                          )}
+                          {app.tailoredBullets.length > 0 && (
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <p className="font-semibold text-slate-800">Tailored Resume Bullets</p>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void copyToClipboard(
+                                      `bullets_${app.id}`,
+                                      app.tailoredBullets.map((b) => `• ${b}`).join('\n')
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-white border border-slate-200 rounded hover:bg-slate-100"
+                                >
+                                  {copiedKey === `bullets_${app.id}` ? (
+                                    <Check className="w-3 h-3 text-emerald-600" />
+                                  ) : (
+                                    <Copy className="w-3 h-3" />
+                                  )}
+                                  <span>
+                                    {copiedKey === `bullets_${app.id}` ? 'Copied' : 'Copy Bullets'}
+                                  </span>
+                                </button>
+                              </div>
+                              <ul className="list-disc pl-5 text-slate-700 space-y-1">
+                                {app.tailoredBullets.map((b, i) => (
+                                  <li key={i}>{b}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+                          {app.coverLetter && (
+                            <div className="space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <p className="font-semibold text-slate-800">Cover Letter</p>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void copyToClipboard(`cover_${app.id}`, app.coverLetter)
+                                  }
+                                  className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-white border border-slate-200 rounded hover:bg-slate-100"
+                                >
+                                  {copiedKey === `cover_${app.id}` ? (
+                                    <Check className="w-3 h-3 text-emerald-600" />
+                                  ) : (
+                                    <Copy className="w-3 h-3" />
+                                  )}
+                                  <span>
+                                    {copiedKey === `cover_${app.id}` ? 'Copied' : 'Copy Cover Letter'}
+                                  </span>
+                                </button>
+                              </div>
+                              <p className="text-slate-700 whitespace-pre-wrap bg-white p-2.5 rounded border border-slate-200">
+                                {app.coverLetter}
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
-                    {app.url && (
-                      <a
-                        href={app.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-blue-600 hover:underline"
-                      >
-                        Listing →
-                      </a>
-                    )}
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -352,7 +618,7 @@ export function JobsInterviewView({
 
           {tailorResult && (
             <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-4">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
                 <h2 className="text-base font-bold text-slate-900">Honest JD Analysis</h2>
                 <span className="font-mono font-bold tabular-nums text-blue-700">
                   {tailorResult.matchScore}% Match
@@ -365,18 +631,51 @@ export function JobsInterviewView({
                   {tailorResult.jdGaps.join(' · ') || 'No major gaps identified.'}
                 </p>
               </div>
-              <div>
-                <h3 className="text-xs font-semibold text-slate-800 mb-1">
-                  Tailored Resume Bullets (Grounded in Your Projects)
-                </h3>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-slate-800">
+                    Tailored Resume Bullets (Grounded in Your Projects)
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void copyToClipboard(
+                        'tailor_bullets',
+                        tailorResult.tailoredBullets.map((b) => `• ${b}`).join('\n')
+                      )
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md"
+                  >
+                    {copiedKey === 'tailor_bullets' ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    <span>{copiedKey === 'tailor_bullets' ? 'Copied' : 'Copy Bullets'}</span>
+                  </button>
+                </div>
                 <ul className="list-disc pl-5 text-xs text-slate-700 space-y-1">
                   {tailorResult.tailoredBullets.map((b, i) => (
                     <li key={i}>{b}</li>
                   ))}
                 </ul>
               </div>
-              <div>
-                <h3 className="text-xs font-semibold text-slate-800 mb-1">Draft Cover Letter</h3>
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-slate-800">Draft Cover Letter</h3>
+                  <button
+                    type="button"
+                    onClick={() => void copyToClipboard('tailor_cover', tailorResult.coverLetter)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md"
+                  >
+                    {copiedKey === 'tailor_cover' ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    <span>{copiedKey === 'tailor_cover' ? 'Copied' : 'Copy Cover Letter'}</span>
+                  </button>
+                </div>
                 <p className="text-xs text-slate-700 whitespace-pre-wrap bg-slate-50 p-3 rounded-lg">
                   {tailorResult.coverLetter}
                 </p>
@@ -400,7 +699,7 @@ export function JobsInterviewView({
             </label>
             <button
               onClick={handleStartOrSubmitInterview}
-              disabled={interviewLoading}
+              disabled={interviewLoading || (Boolean(question) && !studentAnswer.trim())}
               className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold bg-slate-900 text-white rounded-lg hover:bg-slate-800 disabled:opacity-60"
             >
               {interviewLoading ? (
@@ -414,7 +713,16 @@ export function JobsInterviewView({
 
           {question && (
             <div className="space-y-3 border-t border-slate-100 pt-4">
-              <p className="text-xs font-semibold text-blue-700">Interviewer Question</p>
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-blue-700">
+                  Interviewer Question #{interviewHistory.length + 1}
+                </p>
+                {!studentAnswer.trim() && (
+                  <span className="text-[11px] text-slate-400">
+                    Write your response below to get rubric scoring
+                  </span>
+                )}
+              </div>
               <p className="text-sm font-medium text-slate-900">{question}</p>
               <textarea
                 rows={4}
@@ -429,7 +737,7 @@ export function JobsInterviewView({
           {feedback && (
             <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-2 text-xs">
               <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-900">Rubric Score</span>
+                <span className="font-semibold text-slate-900">Latest Rubric Score</span>
                 <span className="font-mono font-bold tabular-nums text-slate-900">
                   {feedback.score}/10
                 </span>
@@ -448,6 +756,30 @@ export function JobsInterviewView({
                   Learn & Upskill as a priority practice gap.
                 </p>
               )}
+            </div>
+          )}
+
+          {interviewHistory.length > 1 && (
+            <div className="border-t border-slate-100 pt-4 space-y-3">
+              <p className="text-xs font-semibold text-slate-700">
+                Session Transcript ({interviewHistory.length} answered)
+              </p>
+              <div className="space-y-2.5 max-h-64 overflow-y-auto pr-1">
+                {interviewHistory.slice(1).map((turn, idx) => (
+                  <div
+                    key={idx}
+                    className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-800">Q: {turn.question}</span>
+                      <span className="font-mono font-semibold text-slate-700 shrink-0">
+                        {turn.score}/10
+                      </span>
+                    </div>
+                    <p className="text-slate-600 line-clamp-2">A: {turn.answer}</p>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </div>

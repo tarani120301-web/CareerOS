@@ -15,6 +15,9 @@ import {
   runProjectSpecModule,
   runProjectWriteUpModule,
   runRoadmapModule,
+  runRoadmapReplanModule,
+  runSkillExplainModule,
+  runSkillFlashcardsModule,
   runSkillQuizModule,
 } from './server/services/modules.ts';
 
@@ -51,6 +54,12 @@ app.post('/api/modules/discover', async (req: Request, res: Response) => {
 
 app.post('/api/modules/roadmap', async (req: Request, res: Response) => {
   try {
+    const { mode } = req.body as { mode?: string };
+    if (mode === 'replan') {
+      const data = await runRoadmapReplanModule(req.body);
+      res.json(data);
+      return;
+    }
     const data = await runRoadmapModule(req.body);
     res.json(data);
   } catch (err) {
@@ -63,6 +72,16 @@ app.post('/api/modules/learn', async (req: Request, res: Response) => {
     const { mode } = req.body as { mode?: string };
     if (mode === 'quiz') {
       const data = await runSkillQuizModule(req.body);
+      res.json(data);
+      return;
+    }
+    if (mode === 'explain') {
+      const data = await runSkillExplainModule(req.body);
+      res.json(data);
+      return;
+    }
+    if (mode === 'flashcards') {
+      const data = await runSkillFlashcardsModule(req.body);
       res.json(data);
       return;
     }

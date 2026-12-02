@@ -53,6 +53,29 @@ export const api = {
       }>;
     }>('/api/modules/roadmap', input),
 
+  roadmapReplan: (input: {
+    graph: CareerProfileGraphSnapshot;
+    targetRole: string;
+    hoursPerWeek?: number;
+    horizonWeeks?: number;
+    daysLeft?: number | null;
+    reason?: string;
+  }) =>
+    postJson<{
+      adaptationSummary: string;
+      changeHighlights: string[];
+      milestones: Array<{
+        weekStart: number;
+        weekEnd: number;
+        title: string;
+        moduleTag: string;
+        linkedSkills: string[];
+        estimatedHours: number;
+        whyThisNow: string;
+        status?: 'todo' | 'in_progress' | 'done';
+      }>;
+    }>('/api/modules/roadmap', { mode: 'replan', ...input }),
+
   learnPlan: (input: { graph: CareerProfileGraphSnapshot; targetRole?: string }) =>
     postJson<{
       summary: string;
@@ -76,6 +99,26 @@ export const api = {
         explanation: string;
       }>;
     }>('/api/modules/learn', { mode: 'quiz', ...input }),
+
+  learnExplain: (input: { skillName: string; targetRole: string; branch?: string }) =>
+    postJson<{
+      skillName: string;
+      analogyTitle: string;
+      simpleExplanation: string;
+      realWorldExample: string;
+      keyTakeaway: string;
+    }>('/api/modules/learn', { mode: 'explain', ...input }),
+
+  learnFlashcards: (input: { skillName: string; targetRole: string }) =>
+    postJson<{
+      skillName: string;
+      cards: Array<{
+        id: string;
+        front: string;
+        back: string;
+        hint: string;
+      }>;
+    }>('/api/modules/learn', { mode: 'flashcards', ...input }),
 
   proposeProject: (input: {
     graph: CareerProfileGraphSnapshot;
@@ -114,6 +157,7 @@ export const api = {
         fitScore: number;
         fitReason: string;
       }>;
+      sources?: Array<{ uri: string; title: string }>;
       groundingNote?: string;
     }>('/api/modules/opportunities', input),
 
@@ -138,6 +182,7 @@ export const api = {
         matchScore: number;
         whyMatch: string;
       }>;
+      sources?: Array<{ uri: string; title: string }>;
       groundingNote?: string;
     }>('/api/modules/jobs', { mode: 'search', ...input }),
 

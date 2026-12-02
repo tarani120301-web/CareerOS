@@ -1,6 +1,6 @@
 import { onAuthStateChanged, User } from 'firebase/auth';
 import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
-import { Loader2, Sparkles } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { AgentDrawer } from './components/AgentDrawer';
 import { AuthLanding } from './components/AuthLanding';
@@ -71,6 +71,7 @@ export default function App() {
   const [agentOpen, setAgentOpen] = useState(false);
   const [queuedAgentPrompt, setQueuedAgentPrompt] = useState<string | null>(null);
   const [busyDemo, setBusyDemo] = useState(false);
+  const [graphLoading, setGraphLoading] = useState(true);
 
   useEffect(() => {
     void testConnection();
@@ -101,8 +102,19 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!user) return;
+    if (!user) {
+      setGraphLoading(false);
+      return;
+    }
     const uid = user.uid;
+    setGraphLoading(true);
+    let skillsHydrated = false;
+    let milestonesHydrated = false;
+    const markHydrated = () => {
+      if (skillsHydrated && milestonesHydrated) {
+        setGraphLoading(false);
+      }
+    };
 
     const unsubs = [
       onSnapshot(
@@ -144,8 +156,14 @@ export default function App() {
         query(collection(db, 'users', uid, 'skills'), where('uid', '==', uid)),
         (snap) => {
           setSkills(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<SkillNode, 'id'>) })));
+          skillsHydrated = true;
+          markHydrated();
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/skills`)
+        (err) => {
+          skillsHydrated = true;
+          markHydrated();
+          handleFirestoreError(err, OperationType.LIST, `users/${uid}/skills`);
+        }
       ),
       onSnapshot(
         query(collection(db, 'users', uid, 'milestones'), where('uid', '==', uid)),
@@ -153,8 +171,14 @@ export default function App() {
           setMilestones(
             snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<RoadmapMilestone, 'id'>) }))
           );
+          milestonesHydrated = true;
+          markHydrated();
         },
-        (err) => handleFirestoreError(err, OperationType.LIST, `users/${uid}/milestones`)
+        (err) => {
+          milestonesHydrated = true;
+          markHydrated();
+          handleFirestoreError(err, OperationType.LIST, `users/${uid}/milestones`);
+        }
       ),
       onSnapshot(
         query(collection(db, 'users', uid, 'projects'), where('uid', '==', uid)),
@@ -209,16 +233,23 @@ export default function App() {
     );
   }, [profile, skills, milestones, projects, opportunities, applications]);
 
-  // Evaluate reactive nudges cleanly when key graph counts change
+  // Evaluate reactive nudges cleanly when key graph counts or statuses change
+  const completedProjectsCount = projects.filter((p) => p.status === 'completed').length;
+  const doneMilestonesCount = milestones.filter((m) => m.status === 'done').length;
+
   useEffect(() => {
     if (!user || !graph || !profile?.onboardingCompleted) return;
     void evaluateProactiveNudges(user.uid, graph);
   }, [
     user,
     profile?.onboardingCompleted,
+    profile?.readinessScore,
     skills.length,
     projects.length,
+    completedProjectsCount,
     milestones.length,
+    doneMilestonesCount,
+    applications.length,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   ]);
 
@@ -391,13 +422,42 @@ export default function App() {
           readinessScore: idData.readinessScore,
         });
       }
+    } else if (mut.type === 'save_application') {
+      const appData = payload.application as {
+        company: string;
+        role: string;
+        url: string;
+        sourceTitle: string;
+        matchScore: number;
+        status?: 'saved' | 'tailored' | 'applied';
+      };
+      if (appData?.company && appData?.role) {
+        await saveJobApplication(user.uid, appData);
+      }
     }
   }
 
   if (!authReady) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
-        <Loader2 className="w-6 h-6 animate-spin text-slate-500" />
+      <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row animate-pulse" aria-busy="true">
+        <div className="w-full lg:w-64 shrink-0 bg-white border-b lg:border-b-0 lg:border-r border-slate-200 p-5 space-y-4">
+          <div className="h-6 w-28 bg-slate-200 rounded" />
+          <div className="h-9 w-full bg-slate-200 rounded-lg" />
+          <div className="space-y-2 pt-2">
+            {Array.from({ length: 6 }).map((_, idx) => (
+              <div key={idx} className="h-8 w-full bg-slate-100 rounded-lg" />
+            ))}
+          </div>
+        </div>
+        <div className="flex-1 p-6 lg:p-8 max-w-6xl w-full mx-auto space-y-6">
+          <div className="h-24 bg-white border border-slate-200 rounded-2xl" />
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            {Array.from({ length: 4 }).map((_, idx) => (
+              <div key={idx} className="h-24 bg-white border border-slate-200 rounded-2xl" />
+            ))}
+          </div>
+          <div className="h-64 bg-white border border-slate-200 rounded-2xl" />
+        </div>
       </div>
     );
   }
@@ -447,7 +507,7 @@ export default function App() {
       />
 
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="no-print bg-white border-b border-slate-200 px-6 py-3.5 flex items-center justify-between gap-8">
+        <header className="no-print bg-white border-b border-slate-200 px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3 sm:gap-6">
           <div className="text-xs text-slate-500 whitespace-nowrap truncate">
             CareerOS / <span className="font-medium text-slate-900 capitalize">{activeView}</span>
           </div>
@@ -460,10 +520,11 @@ export default function App() {
           </button>
         </header>
 
-        <main className="flex-1 p-6 lg:p-8 max-w-6xl w-full mx-auto">
+        <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-6xl w-full mx-auto">
           {activeView === 'overview' && (
             <OverviewDashboard
               graph={graph}
+              loading={graphLoading}
               nudges={nudges}
               onNavigate={setActiveView}
               onRunAgentPrompt={(prompt) => {
@@ -504,6 +565,7 @@ export default function App() {
                   )
                 );
               }}
+              onNavigate={setActiveView}
             />
           )}
 
@@ -524,6 +586,20 @@ export default function App() {
                   }))
                 );
               }}
+              onMarkSkillLearning={async (skill) => {
+                await upsertSkillsBatch(user.uid, [
+                  {
+                    name: skill.name,
+                    category: skill.category,
+                    status: 'learning',
+                    priority: skill.priority,
+                    source: skill.source,
+                    whyRequired: skill.whyRequired,
+                    quizScore: skill.quizScore,
+                    resources: skill.resources,
+                  },
+                ]);
+              }}
               onMarkSkillVerified={async (skill, score) => {
                 await upsertSkillsBatch(user.uid, [
                   {
@@ -540,23 +616,107 @@ export default function App() {
                 const nextSkills = skills.map((s) =>
                   s.id === skill.id ? { ...s, status: 'verified' as const } : s
                 );
+                const verifiedNames = nextSkills
+                  .filter((s) => s.status === 'verified')
+                  .map((s) => s.name.toLowerCase());
+
+                // Automatically complete matching 'learn' roadmap milestones whose linked skills are now verified
+                const sortedMs = [...milestones].sort((a, b) => a.order - b.order);
+                const updatedMilestones: string[] = [];
+                for (let idx = 0; idx < sortedMs.length; idx++) {
+                  const m = sortedMs[idx];
+                  if (m.status === 'done') continue;
+                  const skillLower = skill.name.toLowerCase();
+                  const linkedMatch =
+                    m.linkedSkills.some(
+                      (ls) =>
+                        ls.toLowerCase().includes(skillLower) ||
+                        skillLower.includes(ls.toLowerCase())
+                    ) ||
+                    (m.moduleTag === 'learn' && m.title.toLowerCase().includes(skillLower));
+
+                  if (!linkedMatch) continue;
+                  const allLinkedVerified =
+                    m.linkedSkills.length === 0 ||
+                    m.linkedSkills.every((ls) =>
+                      verifiedNames.some(
+                        (vn) => vn.includes(ls.toLowerCase()) || ls.toLowerCase().includes(vn)
+                      )
+                    );
+                  if (allLinkedVerified) {
+                    await updateMilestoneStatus(user.uid, m.id, 'done');
+                    updatedMilestones.push(`Step ${idx + 1}`);
+                  }
+                }
+
                 await syncReadiness(nextSkills, projects, profile);
+                const newReadinessScore = computeReadinessScore({
+                  skills: nextSkills,
+                  projects,
+                  profile,
+                });
+                return { updatedMilestones, newReadinessScore };
               }}
+              onNavigate={setActiveView}
             />
           )}
 
           {activeView === 'build' && (
             <BuildShowcaseView
               graph={graph}
+              onNavigate={setActiveView}
               onAddProject={async (proj) => {
-                await createPortfolioProject(user.uid, proj);
-                await syncReadiness(skills, projects, profile);
+                const newId = await createPortfolioProject(user.uid, proj);
+                const nextProjects: PortfolioProject[] = [
+                  ...projects,
+                  {
+                    id: newId || `proj_${Date.now()}`,
+                    uid: user.uid,
+                    title: proj.title,
+                    targetRole: proj.targetRole,
+                    problemStatement: proj.problemStatement,
+                    techStack: proj.techStack,
+                    tasks: proj.tasks.map((t) => ({ ...t, done: false })),
+                    rubric: proj.rubric,
+                    status: 'in_progress',
+                    githubUrl: '',
+                    writeUpSummary: '',
+                    writeUpBullets: [],
+                    whyRecommended: proj.whyRecommended,
+                  },
+                ];
+                await syncReadiness(skills, nextProjects, profile);
               }}
               onUpdateProject={async (projectId, patch) => {
                 await updatePortfolioProject(user.uid, projectId, patch);
                 const nextProjects = projects.map((p) =>
                   p.id === projectId ? { ...p, status: patch.status } : p
                 );
+
+                // Cross-module auto-update: when a project ships, auto-complete matching 'build' roadmap milestone
+                if (patch.status === 'completed') {
+                  const shipped = projects.find((p) => p.id === projectId);
+                  const sortedMs = [...milestones].sort((a, b) => a.order - b.order);
+                  const buildCandidate = sortedMs.find((m) => {
+                    if (m.status === 'done' || m.moduleTag !== 'build') return false;
+                    if (!shipped) return true;
+                    const techLower = shipped.techStack.map((t) => t.toLowerCase());
+                    return (
+                      m.linkedSkills.length === 0 ||
+                      m.linkedSkills.some((ls) =>
+                        techLower.some(
+                          (tl) => tl.includes(ls.toLowerCase()) || ls.toLowerCase().includes(tl)
+                        )
+                      )
+                    );
+                  });
+                  const fallbackBuild =
+                    buildCandidate || sortedMs.find((m) => m.status !== 'done' && m.moduleTag === 'build');
+                  if (fallbackBuild) {
+                    await updateMilestoneStatus(user.uid, fallbackBuild.id, 'done');
+                  }
+                }
+
                 await syncReadiness(skills, nextProjects, profile);
               }}
             />

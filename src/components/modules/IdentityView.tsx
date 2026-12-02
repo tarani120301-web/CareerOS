@@ -1,7 +1,8 @@
-import { Check, Eye, FileBadge2, Loader2, Printer, RefreshCw } from 'lucide-react';
-import { useState } from 'react';
+import { AlertTriangle, Check, CheckCircle2, Eye, FileBadge2, Loader2, Printer, RefreshCw, ShieldCheck } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { api } from '../../lib/api';
 import type { CareerProfileGraphSnapshot } from '../../types/career';
+import { EmptyStateCard } from '../EmptyStateCard';
 
 interface IdentityViewProps {
   graph: CareerProfileGraphSnapshot;
@@ -30,6 +31,123 @@ export function IdentityView({ graph, onSaveIdentity }: IdentityViewProps) {
   const [loading, setLoading] = useState(false);
   const [savedToast, setSavedToast] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setHeadline(profile.identityHeadline);
+    setAbout(profile.identityAbout);
+    setResumeSummary(profile.identityResumeSummary);
+    setGithubReadme(profile.identityGithubReadme);
+    setWhyScore(profile.identityWhyScore);
+    setTopFixes(profile.identityTopFixes);
+    setScore(profile.readinessScore);
+  }, [
+    profile.identityHeadline,
+    profile.identityAbout,
+    profile.identityResumeSummary,
+    profile.identityGithubReadme,
+    profile.identityWhyScore,
+    profile.identityTopFixes,
+    profile.readinessScore,
+  ]);
+
+  const atsReport = useMemo(() => {
+    const verifiedSkills = skills.filter((s) => s.status === 'verified');
+    const allBullets = projects.flatMap((p) =>
+      p.writeUpBullets.length > 0 ? p.writeUpBullets : p.problemStatement ? [p.problemStatement] : []
+    );
+    const hasMetricsOrActionVerbs = allBullets.some((b) =>
+      /\d+%|\[\s*x\s*%?\]|built|designed|implemented|optimized|reduced|automated|analyzed|queried/i.test(
+        b
+      )
+    );
+    const hasTargetKeywords =
+      Boolean(profile.targetRole) &&
+      (`${resumeSummary} ${headline}`.toLowerCase().includes((profile.targetRole || '').toLowerCase()) ||
+        verifiedSkills.some((s) => resumeSummary.toLowerCase().includes(s.name.toLowerCase())));
+
+    const checks = [
+      {
+        id: 'header',
+        label: 'Contact, Branch & Target Role Header',
+        points: profile.email && profile.targetRole ? 20 : profile.targetRole ? 12 : 5,
+        maxPoints: 20,
+        passed: Boolean(profile.email && profile.targetRole),
+        tip: profile.targetRole
+          ? 'Target role and academic branch are structured cleanly for ATS parsers.'
+          : 'Lock a Target Role in 01. Discover so recruiters see immediate role alignment.',
+      },
+      {
+        id: 'summary',
+        label: 'Keyword-Aligned ATS Summary',
+        points: resumeSummary.trim().length >= 50 ? (hasTargetKeywords ? 20 : 14) : 0,
+        maxPoints: 20,
+        passed: resumeSummary.trim().length >= 50 && hasTargetKeywords,
+        tip:
+          resumeSummary.trim().length >= 50
+            ? hasTargetKeywords
+              ? 'Summary includes your target role and verified stack keywords.'
+              : 'Mention your target role and 1-2 core verified skills inside ATS Resume Summary.'
+            : 'Click "Compile from Profile Graph" or write a 2-3 sentence ATS summary in the Editor.',
+      },
+      {
+        id: 'skills',
+        label: 'Verified Technical Skills Section',
+        points: Math.min(25, verifiedSkills.length * 8 + skills.length * 2),
+        maxPoints: 25,
+        passed: verifiedSkills.length >= 2,
+        tip:
+          verifiedSkills.length >= 2
+            ? `${verifiedSkills.length} verified skills and ${skills.length} total skill nodes ready for ATS matching.`
+            : 'Verify at least 2 core skills via quizzes in 03. Learn & Upskill.',
+      },
+      {
+        id: 'projects',
+        label: 'Project Impact Bullets & Metrics',
+        points:
+          projects.length === 0
+            ? 0
+            : Math.min(25, (allBullets.length >= 2 ? 15 : 8) + (hasMetricsOrActionVerbs ? 10 : 0)),
+        maxPoints: 25,
+        passed: projects.length > 0 && allBullets.length >= 2 && hasMetricsOrActionVerbs,
+        tip:
+          projects.length === 0
+            ? 'Ship a scoped project in 04. Build & Showcase to generate resume bullets.'
+            : hasMetricsOrActionVerbs
+              ? 'Action-oriented bullets with measurable outcome markers detected.'
+              : 'Generate a Portfolio Write-Up in 04. Build & Showcase to add strong action verbs and [X%] metrics.',
+      },
+      {
+        id: 'extras',
+        label: 'Single-Column Structure & Proof Links',
+        points: opportunities.length > 0 || githubReadme.trim().length > 40 ? 10 : 6,
+        maxPoints: 10,
+        passed: opportunities.length > 0 || githubReadme.trim().length > 40,
+        tip: 'Clean single-column typography avoids ATS table/column parsing drops.',
+      },
+    ];
+
+    const totalScore = Math.min(
+      100,
+      checks.reduce((sum, item) => sum + item.points, 0)
+    );
+    const tier =
+      totalScore >= 80
+        ? 'Strong ATS Fit'
+        : totalScore >= 55
+          ? 'Competitive Draft'
+          : 'Needs Key Sections';
+
+    return { totalScore, tier, checks };
+  }, [
+    skills,
+    projects,
+    opportunities.length,
+    profile.email,
+    profile.targetRole,
+    resumeSummary,
+    headline,
+    githubReadme,
+  ]);
 
   async function handleCompile() {
     setLoading(true);
@@ -82,8 +200,8 @@ export function IdentityView({ graph, onSaveIdentity }: IdentityViewProps) {
           <h1 className="text-2xl font-bold text-slate-900">Professional Identity & Portfolio</h1>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
+        <div className="flex flex-wrap items-center gap-2 max-w-full">
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg overflow-x-auto max-w-full">
             <button
               onClick={() => setTab('editor')}
               className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
@@ -94,11 +212,14 @@ export function IdentityView({ graph, onSaveIdentity }: IdentityViewProps) {
             </button>
             <button
               onClick={() => setTab('resume')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+              className={`px-3 py-1.5 text-xs font-medium rounded-md whitespace-nowrap inline-flex items-center gap-1.5 ${
                 tab === 'resume' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
               }`}
             >
-              ATS Resume Preview
+              <span>ATS Resume Preview</span>
+              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-200/80 text-slate-800 tabular-nums">
+                {atsReport.totalScore}
+              </span>
             </button>
             <button
               onClick={() => setTab('portfolio')}
@@ -201,7 +322,7 @@ export function IdentityView({ graph, onSaveIdentity }: IdentityViewProps) {
             />
           </label>
 
-          <div className="flex items-center justify-between pt-2">
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
             <span className="text-xs text-slate-500">
               All artifacts are grounded strictly in verified Profile Graph nodes and editable anytime.
             </span>
@@ -218,17 +339,80 @@ export function IdentityView({ graph, onSaveIdentity }: IdentityViewProps) {
 
       {tab === 'resume' && (
         <div className="space-y-4">
-          <div className="no-print flex justify-end">
-            <button
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg hover:bg-slate-800"
-            >
-              <Printer className="w-3.5 h-3.5" />
-              <span>Print / Save as PDF</span>
-            </button>
+          <div className="no-print bg-white border border-slate-200 rounded-xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4">
+              <div className="flex items-center gap-3">
+                <div
+                  className={`w-12 h-12 rounded-xl flex items-center justify-center font-mono font-bold text-lg tabular-nums border ${
+                    atsReport.totalScore >= 80
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : atsReport.totalScore >= 55
+                        ? 'bg-blue-50 text-blue-700 border-blue-200'
+                        : 'bg-amber-50 text-amber-700 border-amber-200'
+                  }`}
+                >
+                  {atsReport.totalScore}
+                </div>
+                <div>
+                  <div className="flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4 text-blue-600" />
+                    <h2 className="text-sm font-bold text-slate-900">
+                      ATS Compatibility Score · {atsReport.tier}
+                    </h2>
+                  </div>
+                  <p className="text-xs text-slate-500">
+                    Scored deterministically from your verified Profile Graph, project bullets, and keyword coverage.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() => setTab('editor')}
+                  className="px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 whitespace-nowrap"
+                >
+                  Edit Summary
+                </button>
+                <button
+                  onClick={() => window.print()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-slate-900 text-white rounded-lg hover:bg-slate-800 whitespace-nowrap"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Print / Save as PDF</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid sm:grid-cols-2 lg:grid-cols-5 gap-3">
+              {atsReport.checks.map((chk) => (
+                <div
+                  key={chk.id}
+                  className={`p-3 rounded-lg border text-xs space-y-1 ${
+                    chk.passed
+                      ? 'bg-emerald-50/50 border-emerald-200'
+                      : 'bg-amber-50/50 border-amber-200'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1 font-semibold text-slate-800">
+                    <span className="inline-flex items-center gap-1">
+                      {chk.passed ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      ) : (
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      )}
+                      <span className="line-clamp-1">{chk.label}</span>
+                    </span>
+                    <span className="font-mono text-[11px] tabular-nums shrink-0">
+                      {chk.points}/{chk.maxPoints}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 leading-relaxed">{chk.tip}</p>
+                </div>
+              ))}
+            </div>
           </div>
 
-          <div className="print-only-area bg-white border border-slate-200 rounded-xl p-8 max-w-3xl mx-auto space-y-6">
+          <div className="print-only-area bg-white border border-slate-200 rounded-xl p-6 sm:p-8 max-w-3xl mx-auto space-y-6">
             <div className="border-b border-slate-200 pb-4">
               <h2 className="text-2xl font-bold text-slate-900">{profile.displayName}</h2>
               <p className="text-sm text-slate-600 mt-1">
@@ -335,18 +519,26 @@ export function IdentityView({ graph, onSaveIdentity }: IdentityViewProps) {
 
           <div className="space-y-4">
             <h3 className="text-sm font-semibold text-slate-900">Featured Builds</h3>
-            <div className="grid md:grid-cols-2 gap-4">
-              {projects.map((p) => (
-                <div key={p.id} className="border border-slate-200 rounded-lg p-4 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-sm font-semibold text-slate-900">{p.title}</h4>
-                    <span className="text-xs text-slate-500 capitalize">{p.status}</span>
+            {projects.length === 0 ? (
+              <EmptyStateCard
+                title="No featured builds yet"
+                description="Ship your first scoped project in 04. Build & Showcase to automatically populate your public portfolio and ATS resume bullets."
+                icon={FileBadge2}
+              />
+            ) : (
+              <div className="grid md:grid-cols-2 gap-4">
+                {projects.map((p) => (
+                  <div key={p.id} className="border border-slate-200 rounded-lg p-4 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-sm font-semibold text-slate-900">{p.title}</h4>
+                      <span className="text-xs text-slate-500 capitalize">{p.status}</span>
+                    </div>
+                    <p className="text-xs text-slate-600">{p.writeUpSummary || p.problemStatement}</p>
+                    <p className="text-xs text-slate-500">{p.techStack.join(' · ')}</p>
                   </div>
-                  <p className="text-xs text-slate-600">{p.writeUpSummary || p.problemStatement}</p>
-                  <p className="text-xs text-slate-500">{p.techStack.join(' · ')}</p>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
