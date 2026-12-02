@@ -1,0 +1,181 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Root Career Profile Graph state for an authenticated B.Tech student.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 180 },
+        "branch": { "type": "string", "maxLength": 80 },
+        "year": { "type": "integer" },
+        "hoursPerWeek": { "type": "integer" },
+        "interests": { "type": "array" },
+        "strengths": { "type": "array" },
+        "constraintsText": { "type": "string", "maxLength": 1000 },
+        "onboardingCompleted": { "type": "boolean" },
+        "discoveredPaths": { "type": "array" },
+        "targetRole": { "type": "string", "maxLength": 120 },
+        "targetDeadline": { "type": "string", "maxLength": 40 },
+        "readinessScore": { "type": "integer" },
+        "identityHeadline": { "type": "string", "maxLength": 240 },
+        "identityAbout": { "type": "string", "maxLength": 2500 },
+        "identityResumeSummary": { "type": "string", "maxLength": 2500 },
+        "identityGithubReadme": { "type": "string", "maxLength": 6000 },
+        "identityWhyScore": { "type": "string", "maxLength": 1000 },
+        "identityTopFixes": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "branch", "year", "hoursPerWeek", "onboardingCompleted", "readinessScore", "createdAt", "updatedAt"]
+    },
+    "SkillNode": {
+      "title": "SkillNode",
+      "description": "Skill item tracked in the Profile Graph with verification status and resources.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "category": { "type": "string", "enum": ["core", "tool", "framework", "soft"] },
+        "status": { "type": "string", "enum": ["gap", "learning", "verified"] },
+        "priority": { "type": "string", "enum": ["high", "medium", "low"] },
+        "source": { "type": "string", "enum": ["onboarding", "quiz", "project", "manual", "interview"] },
+        "whyRequired": { "type": "string", "maxLength": 600 },
+        "quizScore": { "type": "integer" },
+        "resources": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "category", "status", "priority", "source", "whyRequired", "createdAt", "updatedAt"]
+    },
+    "RoadmapMilestone": {
+      "title": "RoadmapMilestone",
+      "description": "Time-boxed weekly milestone on the student's active roadmap.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "weekStart": { "type": "integer" },
+        "weekEnd": { "type": "integer" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "moduleTag": { "type": "string", "enum": ["learn", "build", "opportunity", "identity", "apply"] },
+        "linkedSkills": { "type": "array" },
+        "estimatedHours": { "type": "integer" },
+        "status": { "type": "string", "enum": ["todo", "in_progress", "done"] },
+        "whyThisNow": { "type": "string", "maxLength": 600 },
+        "order": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "weekStart", "weekEnd", "title", "moduleTag", "status", "whyThisNow", "order", "createdAt", "updatedAt"]
+    },
+    "PortfolioProject": {
+      "title": "PortfolioProject",
+      "description": "Scoped portfolio project with tasks, rubric, and write-up.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "targetRole": { "type": "string", "maxLength": 120 },
+        "problemStatement": { "type": "string", "maxLength": 1000 },
+        "techStack": { "type": "array" },
+        "tasks": { "type": "array" },
+        "rubric": { "type": "array" },
+        "status": { "type": "string", "enum": ["planned", "in_progress", "completed"] },
+        "githubUrl": { "type": "string", "maxLength": 300 },
+        "writeUpSummary": { "type": "string", "maxLength": 2000 },
+        "writeUpBullets": { "type": "array" },
+        "whyRecommended": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "title", "targetRole", "problemStatement", "status", "whyRecommended", "createdAt", "updatedAt"]
+    },
+    "OpportunityItem": {
+      "title": "OpportunityItem",
+      "description": "Search-grounded hackathon, open-source program, or competition.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+        "type": { "type": "string", "enum": ["hackathon", "oss", "competition"] },
+        "deadline": { "type": "string", "maxLength": 80 },
+        "url": { "type": "string", "maxLength": 400 },
+        "sourceTitle": { "type": "string", "maxLength": 180 },
+        "fitScore": { "type": "integer" },
+        "fitReason": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["saved", "applied", "completed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "title", "type", "url", "fitScore", "fitReason", "status", "createdAt", "updatedAt"]
+    },
+    "JobApplication": {
+      "title": "JobApplication",
+      "description": "Tracked internship or job application with JD gap analysis and tailored prep.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "company": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "url": { "type": "string", "maxLength": 400 },
+        "sourceTitle": { "type": "string", "maxLength": 180 },
+        "matchScore": { "type": "integer" },
+        "jdGaps": { "type": "array" },
+        "tailoredBullets": { "type": "array" },
+        "coverLetter": { "type": "string", "maxLength": 3500 },
+        "status": { "type": "string", "enum": ["saved", "tailored", "applied"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "company", "role", "matchScore", "status", "createdAt", "updatedAt"]
+    },
+    "ProactiveNudge": {
+      "title": "ProactiveNudge",
+      "description": "Seeded or rule-triggered career nudge linked to an Agent action.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "triggerType": { "type": "string", "enum": ["seeded_calendar", "milestone_rule", "readiness_jump", "interview_gap"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "why": { "type": "string", "maxLength": 500 },
+        "suggestedPrompt": { "type": "string", "maxLength": 400 },
+        "targetModule": { "type": "string", "maxLength": 60 },
+        "dismissed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "triggerType", "title", "why", "suggestedPrompt", "targetModule", "dismissed", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Root Career Profile Graph document owned by the student."
+    },
+    "/users/{userId}/skills/{skillId}": {
+      "schema": { "$ref": "#/entities/SkillNode" },
+      "description": "Tracked and verified skills for the student."
+    },
+    "/users/{userId}/milestones/{milestoneId}": {
+      "schema": { "$ref": "#/entities/RoadmapMilestone" },
+      "description": "Time-boxed roadmap milestones."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/PortfolioProject" },
+      "description": "Scoped portfolio projects and completion proofs."
+    },
+    "/users/{userId}/opportunities/{oppId}": {
+      "schema": { "$ref": "#/entities/OpportunityItem" },
+      "description": "Saved and ranked hackathons/OSS programs."
+    },
+    "/users/{userId}/applications/{appId}": {
+      "schema": { "$ref": "#/entities/JobApplication" },
+      "description": "Tracked internship/job applications and tailored materials."
+    },
+    "/users/{userId}/nudges/{nudgeId}": {
+      "schema": { "$ref": "#/entities/ProactiveNudge" },
+      "description": "Seeded and rule-triggered proactive nudges."
+    }
+  }
+}

@@ -1,0 +1,397 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Pillar 3: Reusable hardened primitives
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function parentExists(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId));
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isBoundedStringList(arr, maxItems) {
+      return arr is list && arr.size() <= maxItems && (arr.size() == 0 || arr[0] is string);
+    }
+
+    // Entity Validators (Pillar 2)
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'email', 'branch', 'year', 'hoursPerWeek',
+          'interests', 'strengths', 'constraintsText', 'onboardingCompleted',
+          'discoveredPaths', 'targetRole', 'targetDeadline', 'readinessScore',
+          'identityHeadline', 'identityAbout', 'identityResumeSummary',
+          'identityGithubReadme', 'identityWhyScore', 'identityTopFixes',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'branch', 'year', 'hoursPerWeek',
+          'interests', 'strengths', 'constraintsText', 'onboardingCompleted',
+          'discoveredPaths', 'targetRole', 'targetDeadline', 'readinessScore',
+          'identityHeadline', 'identityAbout', 'identityResumeSummary',
+          'identityGithubReadme', 'identityWhyScore', 'identityTopFixes',
+          'createdAt', 'updatedAt'
+        ])
+        && data.uid == request.auth.uid
+        && isBoundedString(data.displayName, 1, 120)
+        && isBoundedString(data.email, 3, 180)
+        && isBoundedString(data.branch, 1, 80)
+        && data.year is int && data.year >= 1 && data.year <= 4
+        && data.hoursPerWeek is int && data.hoursPerWeek >= 1 && data.hoursPerWeek <= 80
+        && isBoundedStringList(data.interests, 20)
+        && isBoundedStringList(data.strengths, 20)
+        && isBoundedString(data.constraintsText, 0, 1000)
+        && data.onboardingCompleted is bool
+        && data.discoveredPaths is list && data.discoveredPaths.size() <= 5
+        && (data.targetRole == null || isBoundedString(data.targetRole, 1, 120))
+        && isBoundedString(data.targetDeadline, 0, 40)
+        && data.readinessScore is int && data.readinessScore >= 0 && data.readinessScore <= 100
+        && isBoundedString(data.identityHeadline, 0, 240)
+        && isBoundedString(data.identityAbout, 0, 2500)
+        && isBoundedString(data.identityResumeSummary, 0, 2500)
+        && isBoundedString(data.identityGithubReadme, 0, 6000)
+        && isBoundedString(data.identityWhyScore, 0, 1000)
+        && isBoundedStringList(data.identityTopFixes, 10)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSkillNode(data) {
+      return data.keys().hasAll([
+          'uid', 'name', 'category', 'status', 'priority', 'source',
+          'whyRequired', 'quizScore', 'resources', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'name', 'category', 'status', 'priority', 'source',
+          'whyRequired', 'quizScore', 'resources', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == request.auth.uid
+        && isBoundedString(data.name, 1, 100)
+        && data.category in ['core', 'tool', 'framework', 'soft']
+        && data.status in ['gap', 'learning', 'verified']
+        && data.priority in ['high', 'medium', 'low']
+        && data.source in ['onboarding', 'quiz', 'project', 'manual', 'interview']
+        && isBoundedString(data.whyRequired, 0, 600)
+        && data.quizScore is int && data.quizScore >= 0 && data.quizScore <= 10
+        && data.resources is list && data.resources.size() <= 10
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMilestone(data) {
+      return data.keys().hasAll([
+          'uid', 'weekStart', 'weekEnd', 'title', 'moduleTag', 'linkedSkills',
+          'estimatedHours', 'status', 'whyThisNow', 'order', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'weekStart', 'weekEnd', 'title', 'moduleTag', 'linkedSkills',
+          'estimatedHours', 'status', 'whyThisNow', 'order', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == request.auth.uid
+        && data.weekStart is int && data.weekStart >= 1 && data.weekStart <= 52
+        && data.weekEnd is int && data.weekEnd >= data.weekStart && data.weekEnd <= 52
+        && isBoundedString(data.title, 1, 180)
+        && data.moduleTag in ['learn', 'build', 'opportunity', 'identity', 'apply']
+        && isBoundedStringList(data.linkedSkills, 10)
+        && data.estimatedHours is int && data.estimatedHours >= 1 && data.estimatedHours <= 100
+        && data.status in ['todo', 'in_progress', 'done']
+        && isBoundedString(data.whyThisNow, 0, 600)
+        && data.order is int && data.order >= 0 && data.order <= 200
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll([
+          'uid', 'title', 'targetRole', 'problemStatement', 'techStack',
+          'tasks', 'rubric', 'status', 'githubUrl', 'writeUpSummary',
+          'writeUpBullets', 'whyRecommended', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'title', 'targetRole', 'problemStatement', 'techStack',
+          'tasks', 'rubric', 'status', 'githubUrl', 'writeUpSummary',
+          'writeUpBullets', 'whyRecommended', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == request.auth.uid
+        && isBoundedString(data.title, 1, 160)
+        && isBoundedString(data.targetRole, 1, 120)
+        && isBoundedString(data.problemStatement, 1, 1000)
+        && isBoundedStringList(data.techStack, 15)
+        && data.tasks is list && data.tasks.size() <= 20
+        && isBoundedStringList(data.rubric, 10)
+        && data.status in ['planned', 'in_progress', 'completed']
+        && isBoundedString(data.githubUrl, 0, 300)
+        && isBoundedString(data.writeUpSummary, 0, 2000)
+        && isBoundedStringList(data.writeUpBullets, 10)
+        && isBoundedString(data.whyRecommended, 0, 600)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOpportunity(data) {
+      return data.keys().hasAll([
+          'uid', 'title', 'type', 'deadline', 'url', 'sourceTitle',
+          'fitScore', 'fitReason', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'title', 'type', 'deadline', 'url', 'sourceTitle',
+          'fitScore', 'fitReason', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == request.auth.uid
+        && isBoundedString(data.title, 1, 180)
+        && data.type in ['hackathon', 'oss', 'competition']
+        && isBoundedString(data.deadline, 0, 80)
+        && isBoundedString(data.url, 1, 400)
+        && isBoundedString(data.sourceTitle, 0, 180)
+        && data.fitScore is int && data.fitScore >= 0 && data.fitScore <= 100
+        && isBoundedString(data.fitReason, 0, 600)
+        && data.status in ['saved', 'applied', 'completed']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidApplication(data) {
+      return data.keys().hasAll([
+          'uid', 'company', 'role', 'url', 'sourceTitle', 'matchScore',
+          'jdGaps', 'tailoredBullets', 'coverLetter', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'company', 'role', 'url', 'sourceTitle', 'matchScore',
+          'jdGaps', 'tailoredBullets', 'coverLetter', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == request.auth.uid
+        && isBoundedString(data.company, 1, 120)
+        && isBoundedString(data.role, 1, 140)
+        && isBoundedString(data.url, 0, 400)
+        && isBoundedString(data.sourceTitle, 0, 180)
+        && data.matchScore is int && data.matchScore >= 0 && data.matchScore <= 100
+        && isBoundedStringList(data.jdGaps, 15)
+        && isBoundedStringList(data.tailoredBullets, 15)
+        && isBoundedString(data.coverLetter, 0, 3500)
+        && data.status in ['saved', 'tailored', 'applied']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNudge(data) {
+      return data.keys().hasAll([
+          'uid', 'triggerType', 'title', 'why', 'suggestedPrompt',
+          'targetModule', 'dismissed', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'triggerType', 'title', 'why', 'suggestedPrompt',
+          'targetModule', 'dismissed', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == request.auth.uid
+        && data.triggerType in ['seeded_calendar', 'milestone_rule', 'readiness_jump', 'interview_gap']
+        && isBoundedString(data.title, 1, 160)
+        && isBoundedString(data.why, 1, 500)
+        && isBoundedString(data.suggestedPrompt, 1, 400)
+        && isBoundedString(data.targetModule, 1, 60)
+        && data.dismissed is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Root Profile Graph
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().email == existing().email
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'branch', 'year', 'hoursPerWeek', 'interests', 'strengths',
+            'constraintsText', 'onboardingCompleted', 'discoveredPaths',
+            'targetRole', 'targetDeadline', 'readinessScore', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'identityHeadline', 'identityAbout', 'identityResumeSummary',
+            'identityGithubReadme', 'identityWhyScore', 'identityTopFixes',
+            'readinessScore', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'targetRole', 'targetDeadline', 'readinessScore', 'updatedAt'
+          ]) ||
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'readinessScore', 'updatedAt'
+          ])
+        );
+      allow delete: if false;
+
+      // Subcollection: Skills
+      match /skills/{skillId} {
+        allow get: if isOwner(userId) && isValidId(skillId);
+        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(skillId)
+          && isValidSkillNode(incoming())
+          && parentExists(userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(skillId)
+          && isValidSkillNode(incoming())
+          && parentExists(userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'priority', 'source', 'whyRequired', 'quizScore', 'resources', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(skillId) && parentExists(userId);
+      }
+
+      // Subcollection: Milestones
+      match /milestones/{milestoneId} {
+        allow get: if isOwner(userId) && isValidId(milestoneId);
+        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(milestoneId)
+          && isValidMilestone(incoming())
+          && parentExists(userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(milestoneId)
+          && isValidMilestone(incoming())
+          && parentExists(userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'title', 'weekStart', 'weekEnd', 'estimatedHours', 'whyThisNow', 'order', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(milestoneId) && parentExists(userId);
+      }
+
+      // Subcollection: Projects
+      match /projects/{projectId} {
+        allow get: if isOwner(userId) && isValidId(projectId);
+        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(projectId)
+          && isValidProject(incoming())
+          && parentExists(userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(projectId)
+          && isValidProject(incoming())
+          && parentExists(userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'tasks', 'status', 'githubUrl', 'writeUpSummary', 'writeUpBullets', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(projectId) && parentExists(userId);
+      }
+
+      // Subcollection: Opportunities
+      match /opportunities/{oppId} {
+        allow get: if isOwner(userId) && isValidId(oppId);
+        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(oppId)
+          && isValidOpportunity(incoming())
+          && parentExists(userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(oppId)
+          && isValidOpportunity(incoming())
+          && parentExists(userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(oppId) && parentExists(userId);
+      }
+
+      // Subcollection: Applications
+      match /applications/{appId} {
+        allow get: if isOwner(userId) && isValidId(appId);
+        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(appId)
+          && isValidApplication(incoming())
+          && parentExists(userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(appId)
+          && isValidApplication(incoming())
+          && parentExists(userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'jdGaps', 'tailoredBullets', 'coverLetter', 'matchScore', 'status', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(appId) && parentExists(userId);
+      }
+
+      // Subcollection: Proactive Nudges
+      match /nudges/{nudgeId} {
+        allow get: if isOwner(userId) && isValidId(nudgeId);
+        allow list: if isOwner(userId) && resource.data.uid == request.auth.uid;
+        allow create: if isOwner(userId)
+          && isValidId(nudgeId)
+          && isValidNudge(incoming())
+          && parentExists(userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId)
+          && isValidId(nudgeId)
+          && isValidNudge(incoming())
+          && parentExists(userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'dismissed', 'updatedAt'
+          ]);
+        allow delete: if isOwner(userId) && isValidId(nudgeId) && parentExists(userId);
+      }
+    }
+  }
+}
